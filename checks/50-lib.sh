@@ -43,6 +43,20 @@ result="$(
   exit 1
 }
 
+# A .env with CRLF ends — copied from a .env.example checked out with core.autocrlf, or saved by a
+# Windows editor — gives the values the same file with LF ends gives, never one ending in \r.
+printf 'CR_PORT=4100\r\nCR_URL=http://x/board\r\nCR_EQ=a=b\r\n' > "$tmp/.env"
+result="$(
+  cd "$tmp"
+  source "$lib"
+  load_env_file
+  printf '%s|%s|%s' "$CR_PORT" "$CR_URL" "$CR_EQ"
+)"
+[ "$result" = "4100|http://x/board|a=b" ] || {
+  echo "  ✗ load_env_file kept a CRLF line's \\r: got '$(printf '%s' "$result" | od -c | head -2)'"
+  exit 1
+}
+
 # A missing .env is normal on a first run and must not be fatal.
 ( cd "$tmp" && rm -f .env && source "$lib" && load_env_file ) ||
   { echo "  ✗ load_env_file failed when .env was absent"; exit 1; }

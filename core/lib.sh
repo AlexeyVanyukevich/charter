@@ -34,11 +34,13 @@ die() {
 # let the file override an explicit `PORT=4100 ./run dev`.
 #
 # The grammar is plain `KEY=value`, matching what compose itself reads: no quoting, no
-# expansion, `#` starts a comment. A value may contain `=`; only the first one splits.
+# expansion, `#` starts a comment. A value may contain `=`; only the first one splits. A CRLF
+# file reads as an LF one: `read` keeps the `\r`, which every value would otherwise end in.
 load_env_file() {
   [ -f .env ] || return 0
   local line key
   while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
     case "$line" in '' | \#*) continue ;; esac
     key=${line%%=*}
     [ -n "${!key:-}" ] && continue
