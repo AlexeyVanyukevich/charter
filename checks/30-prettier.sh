@@ -32,5 +32,30 @@ for entry in 'node_modules' 'dist' 'test-results' 'playwright-report'; do
   grep -qx -- "$entry" core/ignore/prettierignore ||
     { echo "  ✗ core/ignore/prettierignore is missing $entry"; exit 1; }
 done
+for entry in '.claude/rules/charter' '.claude/skills/charter-*'; do
+  grep -qxF -- "$entry" core/ignore/prettierignore ||
+    { echo "  ✗ core/ignore/prettierignore is missing $entry"; exit 1; }
+done
 
-echo "  ✓ prettier config resolves and applies; ignore files ship with core"
+# 3. Applied: the fixture's Prettier, with the shipped file as .prettierignore, skips both
+#    mirrors and still checks a skill directory that is not a mirror.
+prettier="$PWD/tests/fixture/node_modules/.bin/prettier"
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+cp core/ignore/prettierignore "$scratch/.prettierignore"
+for dir in .claude/rules/charter/@root/core .claude/skills/charter-probe; do
+  mkdir -p "$scratch/$dir"
+done
+bad=$'#   unformatted\n\n\n\n*   item\n'
+printf '%s' "$bad" > "$scratch/.claude/rules/charter/@root/core/probe.md"
+printf '%s' "$bad" > "$scratch/.claude/skills/charter-probe/SKILL.md"
+(cd "$scratch" && "$prettier" --check .) >/dev/null 2>&1 ||
+  { echo "  ✗ prettier checks a mirrored rules or skills file despite the shipped prettierignore"; exit 1; }
+mkdir -p "$scratch/.claude/skills/own"
+printf '%s' "$bad" > "$scratch/.claude/skills/own/SKILL.md"
+out="$(cd "$scratch" && "$prettier" --check . 2>&1)" &&
+  { echo "  ✗ prettier skipped .claude/skills/own; the skills pattern is too wide"; exit 1; }
+grep -q '.claude/skills/own/SKILL.md' <<< "$out" ||
+  { echo "  ✗ prettier did not name .claude/skills/own/SKILL.md"; exit 1; }
+
+echo "  ✓ prettier config resolves and applies; ignore files ship with core and skip the mirrors"

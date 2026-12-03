@@ -11,3 +11,7 @@ playwright-report
 # Not source, and not ours to format.
 .superpowers
 .run
+
+# Mirrors that `charter sync` rebuilds.
+.claude/rules/charter
+.claude/skills/charter-*
