@@ -19,6 +19,7 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
   writeSync,
 } from 'node:fs'
@@ -410,7 +411,7 @@ export function needPlugins() {
   }
 }
 
-// lib.sh's wrapper, byte for byte, with LF ends: a hook either form wrote is the other's.
+// lib.sh's wrappers, byte for byte, with LF ends: a hook either form wrote is the other's.
 const WRAPPER = `#!/bin/sh
 # charter commit-msg
 f=node_modules/charter/core/hooks/commit-msg
@@ -421,16 +422,23 @@ fi
 exec bash "$f" "$@"
 `
 
+const PRE_COMMIT_WRAPPER = `#!/bin/sh
+# charter pre-commit
+f=node_modules/charter/core/hooks/pre-commit
+if [ ! -f "$f" ]; then
+  echo "charter: $f is missing, so the staged files were not checked. Run npm install." >&2
+  exit 0
+fi
+exec bash "$f" "$@"
+`
+
 /**
- * Installs the commit-msg wrapper where git looks for hooks. A wrapper an older kit wrote,
- * dev-kit's included, is rewritten; a project's own hook is never replaced. Outside a repository,
- * or with no git, there is nothing to install into.
+ * Installs one hook's wrapper in the hooks directory, or removes it, as lib.sh's _hook does. A
+ * wrapper carries `# <marker> <name>` on a line of its own; one whose marker the kit has used is
+ * ours to rewrite or remove, and a hook without it is the project's own and is never touched.
  */
-export function needHooks() {
-  const inside = ask('git', ['rev-parse', '--is-inside-work-tree'])
-  if (inside === null || inside.status !== 0) return
-  const hooks = ask('git', ['rev-parse', '--git-path', 'hooks']).stdout.trim()
-  const hook = join(hooks, 'commit-msg')
+function installHook(dir, name, wanted, wrapper, marker, how) {
+  const hook = join(dir, name)
   let present = false
   try {
     lstatSync(hook)
@@ -445,9 +453,16 @@ export function needHooks() {
     } catch {
       // A link to nothing is no wrapper of ours.
     }
-    if (!text.split('\n').some((line) => /^# (charter|dev-kit) commit-msg$/.test(line))) {
-      note(`${hooks}/commit-msg is this project's own, so charter's is not installed.`)
-      note('To enforce the commit rule, call node_modules/charter/core/hooks/commit-msg "$1" from it.')
+    if (!text.split('\n').some((line) => marker.test(line))) {
+      if (wanted) {
+        note(`${hook} is this project's own, so charter's is not installed.`)
+        note(how)
+      }
+      return
+    }
+    if (!wanted) {
+      rmSync(hook, { force: true })
+      note(`Removed ${hook}: no workspace in charter.json names typescript.`)
       return
     }
     // git skips a hook without its executable bit, silently. On Windows, where Node sees no bit,
@@ -458,10 +473,55 @@ export function needHooks() {
     } catch {
       executable = false
     }
-    if (text.replace(/\n+$/, '') === WRAPPER.replace(/\n$/, '') && executable) return
+    if (text.replace(/\n+$/, '') === wrapper.replace(/\n$/, '') && executable) return
+  } else if (!wanted) {
+    return
   }
-  mkdirSync(hooks, { recursive: true })
-  writeFileSync(hook, WRAPPER)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(hook, wrapper)
   chmodSync(hook, 0o755)
-  ok('commit-msg hook')
+  ok(`${name} hook`)
+}
+
+/** Whether charter.json, at the repository root, names typescript in any workspace. */
+function namesTypescript(root) {
+  const file = join(root, 'charter.json')
+  if (!existsSync(file)) return false
+  try {
+    const manifest = JSON.parse(readFileSync(file, 'utf8')) ?? {}
+    return Object.values(manifest.workspaces ?? {}).some((modules) => Array.isArray(modules) && modules.includes('typescript'))
+  } catch {
+    return die('charter.json is not valid JSON.', 'Fix it, then run this again.')
+  }
+}
+
+/**
+ * Installs the commit-msg wrapper where git looks for hooks, and the pre-commit one when a
+ * workspace of charter.json names typescript; with none that does, the kit's own pre-commit
+ * wrapper is removed. A wrapper an older kit wrote, dev-kit's included, is rewritten; a project's
+ * own hook is never replaced. Outside a repository, or with no git, there is nothing to install
+ * into.
+ */
+export function needHooks() {
+  const inside = ask('git', ['rev-parse', '--is-inside-work-tree'])
+  if (inside === null || inside.status !== 0) return
+  const hooks = ask('git', ['rev-parse', '--git-path', 'hooks']).stdout.trim()
+  const root = ask('git', ['rev-parse', '--show-toplevel']).stdout.trim()
+  const typescript = namesTypescript(root)
+  installHook(
+    hooks,
+    'commit-msg',
+    true,
+    WRAPPER,
+    /^# (charter|dev-kit) commit-msg$/,
+    'To enforce the commit rule, call node_modules/charter/core/hooks/commit-msg "$1" from it.',
+  )
+  installHook(
+    hooks,
+    'pre-commit',
+    typescript,
+    PRE_COMMIT_WRAPPER,
+    /^# charter pre-commit$/,
+    'To check formatting before a commit, call node_modules/charter/core/hooks/pre-commit from it.',
+  )
 }

@@ -207,6 +207,189 @@ looped="$(awk '
 ' "$hook")"
 [ -z "$looped" ] || fail "the hook starts node, npx or prettier inside a loop: $looped"
 
+# ── need_hooks ────────────────────────────────────────────────────────────────
+
+# Each case runs against both forms of the preflight, core/lib.sh and core/lib.mjs, through
+# lib-call.bash's `call`: one contract, not two.
+# shellcheck source=lib-call.bash
+source checks/lib-call.bash
+
+ts_json='{ "workspaces": { "web": ["typescript"] } }'
+no_ts_json='{ "workspaces": { ".": ["node", "vitest"] } }'
+
+# A repository, with the charter.json given, or none when the second argument is left out.
+hooked_repo() {
+  repo="$tmp/$1"
+  git init -q "$repo"
+  if [ $# -gt 1 ]; then printf '%s\n' "$2" > "$repo/charter.json"; fi
+}
+
+for form in $FORMS; do
+  # Named in a workspace only, the pre-commit wrapper is installed beside commit-msg's.
+  hooked_repo "$form-install" "$ts_json"
+  installed="$repo/.git/hooks/pre-commit"
+  ( cd "$repo" && call "$form" need_hooks ) >/dev/null || fail "[$form] need_hooks failed with typescript named"
+  [ -x "$installed" ] || fail "[$form] need_hooks did not write an executable .git/hooks/pre-commit"
+  grep -qx '# charter pre-commit' "$installed" || fail "[$form] the installed pre-commit hook carries no charter marker"
+  [ -x "$repo/.git/hooks/commit-msg" ] || fail "[$form] need_hooks did not write commit-msg beside it"
+  head -n 1 "$installed" | grep -qx '#!/bin/sh' || fail "[$form] the pre-commit wrapper is not a POSIX sh script"
+
+  # A second run is silent and changes nothing.
+  cp "$installed" "$tmp/hook.before"
+  out="$(cd "$repo" && call "$form" need_hooks)" || fail "[$form] a second need_hooks failed"
+  [ -z "$out" ] || fail "[$form] a second need_hooks printed '$out'"
+  cmp -s "$installed" "$tmp/hook.before" || fail "[$form] a second need_hooks rewrote the pre-commit hook"
+
+  # git skips a hook that is not executable without a word, so the wrapper gets its bit back.
+  chmod -x "$installed"
+  ( cd "$repo" && call "$form" need_hooks ) >/dev/null || fail "[$form] need_hooks failed beside a non-executable wrapper"
+  [ -x "$installed" ] || fail "[$form] need_hooks left the pre-commit wrapper without its executable bit"
+
+  # A wrapper with the marker and outdated text is brought up to date.
+  printf '#!/bin/sh\n# charter pre-commit\nexit 0\n' > "$installed"
+  ( cd "$repo" && call "$form" need_hooks ) >/dev/null || fail "[$form] need_hooks failed beside an outdated wrapper"
+  cmp -s "$installed" "$tmp/hook.before" || fail "[$form] need_hooks left an outdated pre-commit wrapper as it was"
+
+  # core.hooksPath moves the hooks directory.
+  hooked_repo "$form-hookspath" "$ts_json"
+  git -C "$repo" config core.hooksPath .githooks
+  ( cd "$repo" && call "$form" need_hooks ) >/dev/null || fail "[$form] need_hooks failed with core.hooksPath"
+  [ -f "$repo/.githooks/pre-commit" ] || fail "[$form] need_hooks ignored core.hooksPath for pre-commit"
+
+  # No typescript, or no charter.json: nothing is written.
+  hooked_repo "$form-no-ts" "$no_ts_json"
+  ( cd "$repo" && call "$form" need_hooks ) >/dev/null || fail "[$form] need_hooks failed with no typescript"
+  [ -e "$repo/.git/hooks/pre-commit" ] && fail "[$form] need_hooks wrote pre-commit though no workspace names typescript"
+  hooked_repo "$form-no-manifest"
+  ( cd "$repo" && call "$form" need_hooks ) >/dev/null || fail "[$form] need_hooks failed with no charter.json"
+  [ -e "$repo/.git/hooks/pre-commit" ] && fail "[$form] need_hooks wrote pre-commit with no charter.json"
+
+  # The kit's wrapper is removed, in one line, once typescript leaves charter.json.
+  hooked_repo "$form-removal" "$ts_json"
+  ( cd "$repo" && call "$form" need_hooks ) >/dev/null
+  printf '%s\n' "$no_ts_json" > "$repo/charter.json"
+  out="$(cd "$repo" && call "$form" need_hooks)" || fail "[$form] need_hooks failed removing the wrapper"
+  [ -e "$repo/.git/hooks/pre-commit" ] && fail "[$form] need_hooks left the wrapper once no workspace names typescript"
+  [ "$(wc -l <<< "$out" | tr -d ' ')" = 1 ] || fail "[$form] removing the wrapper did not print one line: '$out'"
+  grep -q 'pre-commit' <<< "$out" || fail "[$form] the removal line does not name the hook: '$out'"
+  [ -x "$repo/.git/hooks/commit-msg" ] || fail "[$form] removing pre-commit took commit-msg with it"
+
+  # A project's own pre-commit hook is never touched; with typescript named it is told how to
+  # call the kit's, without it nothing is said.
+  hooked_repo "$form-foreign" "$ts_json"
+  printf '#!/bin/sh\nexit 0\n' > "$repo/.git/hooks/pre-commit"
+  cp "$repo/.git/hooks/pre-commit" "$tmp/hook.before"
+  out="$(cd "$repo" && call "$form" need_hooks)" || fail "[$form] need_hooks failed beside a foreign pre-commit"
+  cmp -s "$repo/.git/hooks/pre-commit" "$tmp/hook.before" || fail "[$form] need_hooks replaced a foreign pre-commit hook"
+  grep -qF 'node_modules/charter/core/hooks/pre-commit' <<< "$out" ||
+    fail "[$form] need_hooks did not say how to call the kit's pre-commit: '$out'"
+  printf '%s\n' "$no_ts_json" > "$repo/charter.json"
+  out="$(cd "$repo" && call "$form" need_hooks)" || fail "[$form] need_hooks failed beside a foreign pre-commit and no typescript"
+  cmp -s "$repo/.git/hooks/pre-commit" "$tmp/hook.before" || fail "[$form] need_hooks changed a foreign pre-commit hook"
+  if grep -q 'pre-commit' <<< "$out"; then fail "[$form] need_hooks spoke of a foreign pre-commit with no typescript: '$out'"; fi
+
+  # The two hooks are decided apart: a project's own commit-msg does not stop pre-commit.
+  hooked_repo "$form-own-commit-msg" "$ts_json"
+  printf '#!/bin/sh\nexit 0\n' > "$repo/.git/hooks/commit-msg"
+  cp "$repo/.git/hooks/commit-msg" "$tmp/hook.before"
+  ( cd "$repo" && call "$form" need_hooks ) >/dev/null || fail "[$form] need_hooks failed beside a foreign commit-msg"
+  cmp -s "$repo/.git/hooks/commit-msg" "$tmp/hook.before" || fail "[$form] need_hooks replaced a foreign commit-msg hook"
+  grep -qx '# charter pre-commit' "$repo/.git/hooks/pre-commit" ||
+    fail "[$form] a foreign commit-msg stopped the pre-commit wrapper"
+  # …and a project's own pre-commit does not stop commit-msg.
+  hooked_repo "$form-own-pre-commit" "$ts_json"
+  printf '#!/bin/sh\nexit 0\n' > "$repo/.git/hooks/pre-commit"
+  ( cd "$repo" && call "$form" need_hooks ) >/dev/null || fail "[$form] need_hooks failed beside a foreign pre-commit"
+  grep -qx '# charter commit-msg' "$repo/.git/hooks/commit-msg" ||
+    fail "[$form] a foreign pre-commit stopped the commit-msg wrapper"
+
+  # A charter.json that is not JSON stops the preflight and names the file.
+  hooked_repo "$form-invalid" '{'
+  err="$(cd "$repo" && call "$form" need_hooks 2>&1 >/dev/null)" && fail "[$form] need_hooks went on with an invalid charter.json"
+  grep -qF 'charter.json' <<< "$err" || fail "[$form] need_hooks did not name charter.json: '$err'"
+
+  # Outside a repository there is nothing to install into, and no failure.
+  mkdir -p "$tmp/$form-plain"
+  printf '%s\n' "$ts_json" > "$tmp/$form-plain/charter.json"
+  out="$(cd "$tmp/$form-plain" && call "$form" need_hooks)" || fail "[$form] need_hooks failed outside a repository"
+  [ -z "$out" ] || fail "[$form] need_hooks printed outside a repository: '$out'"
+done
+
+# A pair of hooks either form wrote is in place for the other, which prints nothing and changes
+# no file.
+for pair in "bash node" "node bash"; do
+  read -r first second <<< "$pair"
+  hooked_repo "$first-then-$second" "$ts_json"
+  ( cd "$repo" && call "$first" need_hooks ) >/dev/null || fail "[$first] need_hooks failed"
+  cp "$repo/.git/hooks/pre-commit" "$tmp/hook.before"
+  out="$(cd "$repo" && call "$second" need_hooks)" || fail "[$second] need_hooks failed after [$first]'s"
+  [ -z "$out" ] || fail "[$second] need_hooks rewrote [$first]'s hooks, printing '$out'"
+  cmp -s "$repo/.git/hooks/pre-commit" "$tmp/hook.before" || fail "[$second] need_hooks changed [$first]'s pre-commit wrapper"
+done
+
+# ── init ──────────────────────────────────────────────────────────────────────
+
+# init adds typescript and installs the hook in the same run. A stub claude keeps this machine's
+# plugins out of it.
+mkdir -p "$tmp/bin"
+cat > "$tmp/bin/claude" <<'FAKE'
+#!/usr/bin/env bash
+case "$*" in
+  'plugin list --json') echo '[]' ;;
+  'plugin marketplace list --json') echo '[{"name":"claude-plugins-official"}]' ;;
+esac
+FAKE
+chmod +x "$tmp/bin/claude"
+if [ "$(node -p process.platform)" = win32 ]; then
+  printf '@"%s" "%%~dp0claude" %%*\r\n' "$(cygpath -w "$BASH")" > "$tmp/bin/claude.cmd"
+fi
+cli="$PWD/bin/charter.mjs"
+repo="$tmp/init"
+mkdir -p "$repo/node_modules/charter"
+git init -q "$repo"
+( cd "$repo" && PATH="$tmp/bin:$PATH" node "$cli" init typescript ) >/dev/null || fail "init typescript failed"
+grep -qx '# charter pre-commit' "$repo/.git/hooks/pre-commit" || fail "init typescript did not install the pre-commit hook"
+
+# ── end to end ────────────────────────────────────────────────────────────────
+
+# A consumer holding the unpacked tarball, as a registry or git install gives it, and the
+# fixture's Prettier: git itself refuses, through the wrapper.
+consumer="$tmp/consumer"
+mkdir -p "$consumer/node_modules/charter"
+tarball="$(npm pack --silent --pack-destination "$tmp")"
+tar -xzf "$tmp/$tarball" -C "$consumer/node_modules/charter" --strip-components 1
+link "$fixture/node_modules/prettier" "$consumer/node_modules/prettier"
+git init -q "$consumer"
+printf '{\n  "prettier": "charter/stacks/typescript/prettier"\n}\n' > "$consumer/package.json"
+printf '%s\n' "$ts_json" > "$consumer/charter.json"
+mkdir -p "$consumer/web"
+( cd "$consumer" && source node_modules/charter/core/lib.sh && need_hooks ) >/dev/null || fail "need_hooks failed in a consumer"
+[ -x "$consumer/.git/hooks/pre-commit" ] && [ -x "$consumer/.git/hooks/commit-msg" ] ||
+  fail "the consumer's hooks directory lacks pre-commit beside commit-msg"
+blob_of bad_ts > "$consumer/web/a.ts"
+git -C "$consumer" add web/a.ts
+git -C "$consumer" commit -q -m 'feat: add a' 2>/dev/null && fail "git accepted an unformatted file with the hook installed"
+blob_of good_ts > "$consumer/web/a.ts"
+git -C "$consumer" add web/a.ts
+git -C "$consumer" commit -q -m 'feat: add a' 2>/dev/null || fail "git refused a formatted file with the hook installed"
+
+# Without Prettier the commit goes through and says formatting was not checked.
+blob_of bad_ts > "$consumer/web/b.ts"
+git -C "$consumer" add web/b.ts
+rm "$consumer/node_modules/prettier"
+err="$(git -C "$consumer" commit -q -m 'feat: add b' 2>&1 >/dev/null)" || fail "without Prettier git refused the commit"
+grep -qF 'not checked' <<< "$err" && grep -qF 'npm install -D prettier' <<< "$err" ||
+  fail "without Prettier the commit did not say so: '$err'"
+
+# Before the kit is installed — a fresh clone — the wrapper lets every commit through, and says
+# the staged files were not checked.
+rm -rf "$consumer/node_modules/charter"
+err="$(git -C "$consumer" commit -q --allow-empty -m 'fix: y' 2>&1 >/dev/null)" ||
+  fail "with the kit not installed, the pre-commit wrapper still refused a commit"
+grep -qF 'were not checked' <<< "$err" && grep -qF 'npm install' <<< "$err" ||
+  fail "with the kit not installed, the pre-commit wrapper did not say so: '$err'"
+
 echo "  ✓ the pre-commit hook judges $checked staged cases by their staged content, names what it"
 echo "    refuses with the commands that fix it, passes with a note without Prettier, and starts"
-echo "    node once"
+echo "    node once; need_hooks, in both forms, installs, refreshes and removes its wrapper, leaves"
+echo "    a project's own alone, and git enforces it"
