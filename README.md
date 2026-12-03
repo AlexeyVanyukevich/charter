@@ -620,6 +620,11 @@ cp node_modules/charter/core/ignore/prettierignore .prettierignore
 These are **copied, not referenced** — neither format has an import or extends mechanism. They
 are starting points a project appends its own entries to, and they change rarely.
 
+A project that copied `prettierignore` from an older kit adds the two lines
+`.claude/rules/charter` and `.claude/skills/charter-*` to its own `.prettierignore` by hand if its copy lacks them,
+because `sync` mirrors the kit's rules and skills there and Prettier does not read the skill
+directories' own `.gitignore`.
+
 ## Cutting a release
 
 A release is what `core`'s commit rule says: one `chore: release X.Y.Z` commit on `main` and the
