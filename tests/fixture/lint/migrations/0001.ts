@@ -2,6 +2,6 @@ interface Kysely<T> {
   schema: T
 }
 
-export function up(db: Kysely<any>): void {
-  void db
+export function up(db: Kysely<any>): unknown {
+  return db.schema
 }
