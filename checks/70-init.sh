@@ -23,6 +23,11 @@ case "$*" in
 esac
 FAKE
 chmod +x "$tmp/bin/claude"
+# init runs need_plugins in Node, which on Windows starts only a program with an extension: a
+# .cmd twin runs the stub with this bash, so the machine's real Claude Code is never reached.
+if [ "$(node -p process.platform)" = win32 ]; then
+  printf '@"%s" "%%~dp0claude" %%*\r\n' "$(cygpath -w "$BASH")" > "$tmp/bin/claude.cmd"
+fi
 export CLAUDE_LOG="$tmp/claude.log"
 export PATH="$tmp/bin:$PATH"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
@@ -404,14 +409,26 @@ err="$( (cd "$p/server" && node "$cli" init node) 2>&1 >/dev/null )" && fail "in
 grep -q 'repository root' <<< "$err" || fail "refusing a subdirectory, init did not point to the root: got '$err'"
 [ "$(cd "$p" && find . | sort)" = "$before" ] || fail "init wrote files while refusing a subdirectory"
 
-# Without bash, init's files are written and synced, but need_plugins and need_hooks cannot run:
-# that is an error naming bash, not a silent exit 1.
+# Without bash, init still runs need_plugins and need_hooks, from the kit's Node form, and ends 0
+# with the hook installed. PATH holds node and git and no bash: on Windows Node's own folder and
+# Git for Windows' mingw64/bin, which has git and no bash; elsewhere a folder of links to them.
 p="$(project nobash)"
-mkdir -p "$tmp/nodeonly"
-ln -sf "$(command -v node)" "$tmp/nodeonly/node"
-err="$( (cd "$p" && PATH="$tmp/nodeonly" node "$cli" init typescript) 2>&1 >/dev/null )" &&
-  fail "init succeeded without bash"
-grep -q 'bash' <<< "$err" || fail "init without bash did not name bash: got '$err'"
+git init -q "$p"
+nobash="$tmp/nobash"
+mkdir -p "$nobash"
+ln -sf "$(command -v node)" "$nobash/node"
+if [ "$(node -p process.platform)" = win32 ]; then
+  nobash_path="$nobash:$(dirname "$(command -v git)")"
+else
+  ln -sf "$(command -v git)" "$nobash/git"
+  nobash_path="$nobash"
+fi
+for dir in ${nobash_path//:/ }; do
+  { [ -e "$dir/bash" ] || [ -e "$dir/bash.exe" ]; } && fail "the no-bash PATH holds bash, in $dir"
+done
+err="$( (cd "$p" && PATH="$nobash_path" node "$cli" init typescript) 2>&1 >/dev/null )" ||
+  fail "init without bash failed: $err"
+grep -qx '# charter commit-msg' "$p/.git/hooks/commit-msg" || fail "init without bash did not install the commit-msg hook"
 
 # ── reachable from a consumer ─────────────────────────────────────────────────
 

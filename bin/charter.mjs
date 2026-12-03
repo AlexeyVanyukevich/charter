@@ -326,18 +326,13 @@ async function init({ names, workspace, backlog }) {
   console.log('✓ synced the path-scoped rules')
 
   // core carries the commit rule, and every project loads core, so every init installs the hook.
-  const lib = join(kit, 'core', 'lib.sh')
-  const run = spawnSync('bash', ['-c', 'source "$1" && need_plugins && need_hooks', 'charter', lib], {
-    stdio: 'inherit',
-  })
-  if (run.error) {
-    fail(
-      'bash could not be run',
-      "init's files are written and synced, but need_plugins and need_hooks did not run: run them from ./run, or install bash (Git Bash on Windows).",
-    )
-  }
+  // The Node form of the preflight needs no bash; a failure in either stops init with its own
+  // message, as die does. Loaded here, not above: sync, the session-start hook, never needs it.
+  const { needHooks, needPlugins } = await import('../core/lib.mjs')
+  needPlugins()
+  needHooks()
   askBacklog(manifest, names, workspace)
-  process.exit(run.status ?? 1)
+  process.exit(0)
 }
 
 const options = parse(process.argv.slice(2))
