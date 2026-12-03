@@ -105,7 +105,7 @@ with `CLAUDE_CODE_GIT_BASH_PATH`. Then start a new session.
 
 | Module | Kind | For | Brings |
 | ------ | ---- | --- | ------ |
-| `core` | — | every project | five rules, loaded always, and the backlog rule `charter.json` chooses; the `charter-release` skill; the commit-msg hook; `lib.sh` and `lib.mjs`; ignore files |
+| `core` | — | every project | five rules, loaded always, and the backlog rule `charter.json` chooses; the `charter-release` skill; the commit-msg hook, and for projects whose workspaces name `typescript` the pre-commit hook; `lib.sh` and `lib.mjs`; ignore files |
 | `backend` | domain | HTTP services | three rules, by path |
 | `frontend` | domain | web interfaces | two rules, by path; the `charter-mockup` skill; the `frontend-design` plugin |
 | `typescript` | stack | any TypeScript workspace | one rule, by path; the base tsconfig; Prettier; a lint config |
@@ -341,6 +341,41 @@ nothing was checked. `need_hooks` rewrites a wrapper an older kit wrote, `dev-ki
 when its content differs. **A project's own `commit-msg` hook is never replaced:** `need_hooks`
 says so, and the project calls the kit's script from its own.
 
+### Pre-commit hook
+
+In a project whose `charter.json` names `typescript` in any workspace, `need_hooks` installs a
+`pre-commit` hook beside `commit-msg`, in the same hooks directory. `init` installs it in the
+run that adds `typescript`. The hook refuses a commit whose staged files Prettier rejects, so
+unformatted files stop reaching `main` and failing the project's format check.
+
+It judges the staged content, the blob in git's index, not the working-tree copy, of every
+staged file that is added, copied, modified or renamed, across the whole repository and in
+every workspace. Each file's options are the ones the Prettier CLI resolves for its path,
+including the `package.json` `prettier` key and `.editorconfig`. It skips a deleted file, a
+symbolic link, a file Prettier infers no parser for, and a file that `.prettierignore` or
+`.gitignore` excludes. A file Prettier knows and cannot parse is rejected, as
+`prettier --check` rejects it. It starts Prettier once per commit, however many files are staged.
+
+A refusal changes no file and nothing in the index. It prints the rejected paths and the fix:
+
+```text
+✗ Commit refused: Prettier rejects these staged files:
+  - src/a.ts
+  Format them, then stage them again:
+    npx prettier --write src/a.ts
+    git add src/a.ts
+```
+
+Without Prettier in the repository root's `node_modules`, the hook lets the commit through and
+says on stderr that formatting was not checked, with `npm install -D prettier`. Until the kit
+is installed, the wrapper in the hooks directory lets the commit through and says the staged
+files were not checked, with `npm install`.
+
+**A project's own `pre-commit` hook is never replaced:** `need_hooks` says so, and the project
+calls the kit's script from its own: `bash node_modules/charter/core/hooks/pre-commit`. When no
+workspace names `typescript`, or there is no `charter.json`, `need_hooks` deletes the kit's own
+wrapper and says so in one line. A `charter.json` that is not valid JSON stops it.
+
 ### Lint
 
 Each stack brings an [oxlint](https://oxc.rs) config. A consuming project installs the
@@ -497,9 +532,10 @@ Code has never run. With nothing missing it prints nothing. Without Claude Code 
 the skip and returns zero.
 
 `need_hooks` installs the commit-msg hook, above, when it is missing, an older kit's, or no
-longer executable.
-Outside a git repository, or beside a project's own hook, it changes nothing and returns zero;
-with the hook in place it prints nothing.
+longer executable. It installs the pre-commit hook the same way when `charter.json` names
+`typescript` in any workspace, and removes the kit's own wrapper when none does. The two hooks
+are decided apart. Outside a git repository, or beside a project's own hook, it changes nothing
+and returns zero; with both hooks in place it prints nothing.
 
 The scenarios stay in each project. Only the frame is shared.
 
@@ -564,6 +600,9 @@ needDeps()
 needPlugins()
 needHooks()
 ```
+
+`needHooks()` makes the same decisions as `need_hooks` and reads `charter.json` at the repository
+root, so a hook either form wrote is in place for the other.
 
 To start a program of its own — npm's long-running scripts above all — a `./run` takes the kit's
 decision as data: `startOf(program, args)` gives `{ file, args, viaCmd }`, or `null` when the
