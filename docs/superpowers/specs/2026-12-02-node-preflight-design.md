@@ -1,6 +1,6 @@
 # charter 3.7 — a Node form of the kit's preflight
 
-Status: **approved**, 2026-12-02. Task: CHR-13 on the board.
+Status: **built**, 2026-12-03. Task: CHR-13 on the board.
 
 > **This is a decision record, not a description of the system.**
 >

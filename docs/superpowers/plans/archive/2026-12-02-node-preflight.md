@@ -56,10 +56,7 @@ Confidence: medium-high. The port is mechanical where `lib.sh` is plain. The ris
 - `70-init.sh`'s case "without bash … an error naming bash" is replaced by AC6's case, not kept beside it.
 - AC1 imports by the specifier `charter/core/lib` (`node --input-type=module -e …`) from a project whose `node_modules/charter` links to the kit (70-init's `link`), and checks that stdout and stderr are empty and the working directory is unchanged.
 - `60-readme.sh`'s two patterns also stop at `'`.
-- The `npm` stub gets an `npm.cmd` beside it, never run, so the Windows `PATH` search stops at the stub's folder and finds `<bin>
-ode_modules
-pmin
-pm-cli.js`.
+- The `npm` stub gets an `npm.cmd` beside it, never run, so the Windows `PATH` search stops at the stub's folder and finds `<bin>\node_modules\npm\bin\npm-cli.js`.
 - The shared-case helper runs the bash form under `set -e`, as a `./run` does, and lets both forms take a follow-up step (printing named variables after the function). The "stub answered" check applies only to rows that expect a call.
 - AC9 is a Node-only row (on Windows, through a `claude.cmd` stub): the id check runs as soon as `claude` resolves to a `.cmd`, before `claude plugin list`.
 - `startOf`'s `where` defaults to the running process (`process.platform`, `process.env`, `process.execPath`, `fs.existsSync`, `fs.realpathSync`). The README shows the two-argument call, and says that npm or npx not found throws, naming what was searched.

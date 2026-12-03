@@ -92,11 +92,11 @@ secret while npm keeps the workflow's token for GitHub Packages. **Without
 repository's git config, git sends it ahead of any credential helper, and GitHub answers
 "Repository not found".
 
-**On Windows the kit needs Git Bash,** which Git for Windows installs. Its shell parts are bash:
-`lib.sh` and the `./run` frame that sources it, the `need_plugins` and `need_hooks` that `init`
-ends with, and the session-start hook `init` writes, a POSIX shell line. An agent that finds no
-bash runs that hook through another shell, which cannot parse it, so the session starts without
-its path rules. The only sign is a hook error shown to the person — from PowerShell,
+**On Windows the kit's shell parts need Git Bash,** which Git for Windows installs: `lib.sh` and
+a bash `./run` frame that sources it, and the session-start hook `init` writes, a POSIX shell
+line. `init` itself does not, and neither does a Node `./run` built on `lib.mjs`, below. An agent
+that finds no bash runs the hook through another shell, which cannot parse it, so the session
+starts without its path rules. The only sign is a hook error shown to the person — from PowerShell,
 `At line:1 char:65` — and the model sees nothing. Install Git for Windows, or, where it is
 installed somewhere the agent does not look, point the agent at its `bash.exe` — in Claude Code,
 with `CLAUDE_CODE_GIT_BASH_PATH`. Then start a new session.
@@ -105,7 +105,7 @@ with `CLAUDE_CODE_GIT_BASH_PATH`. Then start a new session.
 
 | Module | Kind | For | Brings |
 | ------ | ---- | --- | ------ |
-| `core` | — | every project | five rules, loaded always, and the backlog rule `charter.json` chooses; the `charter-release` skill; the commit-msg hook; `lib.sh`; ignore files |
+| `core` | — | every project | five rules, loaded always, and the backlog rule `charter.json` chooses; the `charter-release` skill; the commit-msg hook; `lib.sh` and `lib.mjs`; ignore files |
 | `backend` | domain | HTTP services | three rules, by path |
 | `frontend` | domain | web interfaces | two rules, by path; the `charter-mockup` skill; the `frontend-design` plugin |
 | `typescript` | stack | any TypeScript workspace | one rule, by path; the base tsconfig; Prettier; a lint config |
@@ -502,6 +502,86 @@ Outside a git repository, or beside a project's own hook, it changes nothing and
 with the hook in place it prints nothing.
 
 The scenarios stay in each project. Only the frame is shared.
+
+### The Node `./run` skeleton
+
+A project whose `./run` is a Node script, the same on Windows, macOS and Ubuntu with no bash,
+takes the same preflight from `charter/core/lib`. It imports only Node's own modules, and
+importing it does nothing but choose the colours. Every program it starts runs without a shell:
+npm and npx as the running Node with npm's own script, anything else by the path `PATH` gives
+for it. `./run` is an ES module: the project's `package.json` has `"type": "module"`, or the file
+is `run.mjs`.
+
+**The kit installs the dependencies, so it cannot be imported before they are there.** Keep this
+bootstrap at the top. It tests for the core's own file, as the bash bootstrap tests for
+`lib.sh`; it starts npm as the running Node with npm's `npm-cli.js`, from `npm_execpath` when an
+npm script started `./run`, else the npm that came with this Node; and it takes the token from
+`GITHUB_TOKEN`, else the GitHub CLI's login, else none. Then it loads the core.
+
+```js
+#!/usr/bin/env node
+import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+process.chdir(dirname(fileURLToPath(import.meta.url)))
+if (!existsSync('node_modules/charter/core/lib.mjs')) {
+  const node = dirname(process.execPath)
+  const npm =
+    process.env.npm_execpath ||
+    (process.platform === 'win32'
+      ? join(node, 'node_modules', 'npm', 'bin', 'npm-cli.js')
+      : join(node, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'))
+  const login = process.env.GITHUB_TOKEN ? null : spawnSync('gh', ['auth', 'token'], { encoding: 'utf8' })
+  const token = process.env.GITHUB_TOKEN || (login?.status === 0 ? login.stdout.trim() : '')
+  const install = spawnSync(process.execPath, [npm, 'install'], {
+    stdio: 'inherit',
+    env: token ? { ...process.env, GITHUB_TOKEN: token } : process.env,
+  })
+  if (install.status !== 0) process.exit(install.status ?? 1)
+}
+const { step, ok, note, die, needNode, needDeps, needPlugins, needHooks, startOf } = await import('charter/core/lib')
+```
+
+That npm start and that token are the only things the bootstrap restates. Without a token, a
+project that needs one fails here with npm's `401`, as with the bash bootstrap.
+
+The functions are `lib.sh`'s in Node's naming: `step`, `ok`, `note`, `die`, `loadEnvFile`,
+`needDocker`, `needNode`, `needDeps`, `needPlugins`, `needHooks`, `needEnv` and
+`withGithubToken`, plus the colours. They keep `lib.sh`'s contract, and `./check` runs one set of
+cases against both forms. Where Node differs:
+
+- `needEnv()` returns `true` when it created `.env`, where `need_env` returns non-zero.
+- `withGithubToken(program, args)` takes a program and its arguments.
+- Node has no `set -e`: a program a function starts that fails stops the script with `die`,
+  naming the command and its status.
+- `needNode()` checks the Node the script runs in.
+
+```js
+needNode()
+needDeps()
+needPlugins()
+needHooks()
+```
+
+To start a program of its own — npm's long-running scripts above all — a `./run` takes the kit's
+decision as data: `startOf(program, args)` gives `{ file, args, viaCmd }`, or `null` when the
+program is not on `PATH`, for `spawn` with whatever stdio and process group the caller wants.
+`npm` and `npx` come back as the running Node with npm's script; npm not found throws, naming
+where it looked. On Windows a `.cmd` (Claude Code installed with npm) comes back through
+cmd.exe, with `viaCmd: true`: pass `windowsVerbatimArguments: viaCmd`. Its arguments are escaped
+for cmd.exe and for the `.cmd` reading them again, so each arrives as given: `%PATH%`, `&` and
+quotes included.
+
+```js
+import { spawn } from 'node:child_process'
+const server = startOf('npm', ['run', '--workspace', 'server', 'dev'])
+spawn(server.file, server.args, { stdio: 'ignore', windowsVerbatimArguments: server.viaCmd })
+```
+
+`run(program, args)` runs one on the terminal and returns its status; `ask(program, args)`
+returns its status and output, or `null` when it is not on `PATH`.
 
 ### Packages from GitHub Packages
 

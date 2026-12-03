@@ -29,10 +29,13 @@ while read -r path; do
   rel="${path#node_modules/charter/}"
   [ -f "$rel" ] || { echo "  ✗ README promises $path; $rel does not exist"; exit 1; }
   checked=$((checked + 1))
-done < <(grep -o 'node_modules/charter/[^ )`"]*' <<< "$promised" | sort -u)
+done < <(grep -o "node_modules/charter/[^ )\`\"']*" <<< "$promised" | sort -u)
 
-# Specifiers that go through module resolution must be in the exports map.
-specifier='charter/stacks/\(typescript\|node\|react\)/\(tsconfig\|prettier\)[^ )`"]*'
+# Specifiers that go through module resolution must be in the exports map: the stacks' configs,
+# and the Node form of the preflight a Node ./run imports. A path into node_modules is not one,
+# so those are taken out first; a `'` ends one, as JavaScript quotes it.
+specifier="charter/\(stacks/\(typescript\|node\|react\)/\(tsconfig\|prettier\)\|core/lib\)[^ )\`\"']*"
+promised_specifiers="$(sed 's#node_modules/charter/##g' <<< "$promised")"
 while read -r spec; do
   sub="./${spec#charter/}"
   node -e "
@@ -45,7 +48,8 @@ while read -r spec; do
     }
   "
   checked=$((checked + 1))
-done < <(grep -o "$specifier" <<< "$promised" | sort -u)
+done < <(grep -o "$specifier" <<< "$promised_specifiers" | sort -u)
+grep -q "charter/core/lib" <<< "$promised_specifiers" || { echo "  ✗ the README does not show the charter/core/lib import"; exit 1; }
 
 [ "$checked" -ge 8 ] || { echo "  ✗ only $checked paths checked; the README looks incomplete"; exit 1; }
 
