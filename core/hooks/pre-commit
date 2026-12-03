@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+#
+# Refuses a commit whose staged files Prettier rejects. It judges the staged content, the blob in
+# git's index, with the options the Prettier CLI would resolve for that path, and changes nothing.
+# Git runs it at the root of the working tree; a project's hooks directory holds the wrapper
+# need_hooks writes, which calls this.
+#
+set -euo pipefail
+
+cd "$(git rev-parse --show-toplevel)"
+
+# The project's own Prettier, resolved from the repository root. Without it nothing can be judged,
+# and a commit is not held up over a tool the project has not installed.
+if [ ! -d node_modules/prettier ]; then
+  echo "charter: Prettier is not installed, so formatting was not checked. Run: npm install -D prettier" >&2
+  exit 0
+fi
+if ! command -v node >/dev/null 2>&1; then
+  echo "✗ node is not on PATH, so the staged files could not be checked. Install node, then commit again." >&2
+  exit 1
+fi
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+rejected="$work/rejected"
+
+# One node process judges every staged file. It lists them itself, with the blob each holds, skips
+# what is not a regular file, and writes the paths it rejects, NUL-separated, to the file it is
+# given. Read with `read`, not `$(cat <<…)`: bash 3.2 misparses a heredoc inside a command
+# substitution.
+IFS= read -r -d '' script <<'JS' || true
+const { execFileSync } = require('node:child_process')
+const { resolve } = require('node:path')
+const { writeFileSync } = require('node:fs')
+const prettier = require(resolve('node_modules/prettier'))
+
+const git = (args) => execFileSync('git', args, { maxBuffer: 1 << 30 })
+
+async function main() {
+  // :<old mode> <new mode> <old blob> <new blob> <status> NUL path NUL, a second path for a
+  // rename or copy, whose new name is the one that is committed.
+  const fields = git(['diff', '--cached', '--raw', '-z', '--no-abbrev', '--diff-filter=ACMR'])
+    .toString('utf8')
+    .split('\0')
+  const staged = []
+  for (let i = 0; i < fields.length && fields[i] !== ''; i++) {
+    const [, mode, , blob, status] = fields[i].split(' ')
+    let path = fields[++i]
+    if (status[0] === 'R' || status[0] === 'C') path = fields[++i]
+    // Symbolic links and submodules hold no file to format.
+    if (mode === '100644' || mode === '100755') staged.push({ path, blob })
+  }
+
+  const rejected = []
+  for (const { path, blob } of staged) {
+    const info = await prettier.getFileInfo(path, {
+      ignorePath: ['.prettierignore', '.gitignore'],
+      resolveConfig: true,
+    })
+    if (info.ignored || info.inferredParser === null) continue
+    // The CLI reads .editorconfig; the API does so only when asked.
+    const options = (await prettier.resolveConfig(path, { editorconfig: true })) ?? {}
+    const source = git(['cat-file', 'blob', blob]).toString('utf8')
+    let formatted = false
+    try {
+      formatted = await prettier.check(source, { ...options, filepath: path })
+    } catch {
+      // A file Prettier knows and cannot parse is one it rejects, as `prettier --check` does.
+    }
+    if (!formatted) rejected.push(path)
+  }
+  writeFileSync(process.argv[1], rejected.map((path) => path + '\0').join(''))
+}
+
+main().catch((error) => {
+  console.error(error)
+  process.exit(1)
+})
+JS
+
+if ! node -e "$script" "$rejected" || [ ! -e "$rejected" ]; then
+  echo "✗ charter: could not check the staged files with Prettier, so the commit was stopped." >&2
+  exit 1
+fi
+
+paths=()
+quoted=()
+while IFS= read -r -d '' path; do
+  paths+=("$path")
+  printf -v shown '%q' "$path"
+  quoted+=("$shown")
+done < "$rejected"
+
+[ "${#paths[@]}" -gt 0 ] || exit 0
+
+{
+  echo "✗ Commit refused: Prettier rejects these staged files:"
+  printf '  - %s\n' "${paths[@]}"
+  echo "  Format them, then stage them again:"
+  echo "    npx prettier --write ${quoted[*]}"
+  echo "    git add ${quoted[*]}"
+} >&2
+exit 1
