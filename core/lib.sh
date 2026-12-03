@@ -153,18 +153,61 @@ need_plugins() {
   done <<< "$missing"
 }
 
+# Installs one hook's wrapper where git looks for hooks, or removes it. need_hooks calls it once
+# per hook.
+#   _hook <hooks directory> <name> <wanted: yes|no> <wrapper> <marker words> <how to call the kit's>
+# A wrapper carries `# <marker words> <name>` on a line of its own; one whose marker the kit has
+# used is ours to rewrite or remove. A hook without it is the project's own and is never touched.
+_hook() {
+  local dir=$1 name=$2 wanted=$3 wrapper=$4 markers=$5 how=$6 hook
+  hook="$dir/$name"
+  if [ -e "$hook" ] || [ -L "$hook" ]; then
+    if ! grep -qxE "# ($markers) $name" "$hook" 2>/dev/null; then
+      if [ "$wanted" = yes ]; then
+        note "$hook is this project's own, so charter's is not installed."
+        note "$how"
+      fi
+      return 0
+    fi
+    if [ "$wanted" = no ]; then
+      rm -f "$hook"
+      note "Removed $hook: no workspace in charter.json names typescript."
+      return 0
+    fi
+    # git skips a hook without its executable bit, silently, so the current text alone is not enough.
+    [ "$(cat "$hook")" = "${wrapper%$'\n'}" ] && [ -x "$hook" ] && return 0
+  elif [ "$wanted" = no ]; then
+    return 0
+  fi
+  mkdir -p "$dir"
+  printf '%s' "$wrapper" > "$hook"
+  chmod +x "$hook"
+  ok "$name hook"
+}
+
 # The commit rule is enforced by the kit's commit-msg hook, and hooks are not cloned, so each
-# clone installs it. The hooks directory gets a wrapper rather than a copy or a symlink: it
-# follows the kit through upgrades and needs no executable bit from the tarball. Until the kit
-# is installed it lets a commit through and says nothing was checked. A wrapper an older kit
-# wrote is rewritten; a project's own commit-msg hook is never replaced.
+# clone installs it. A project whose charter.json names typescript in any workspace gets the
+# pre-commit hook too, which refuses files Prettier rejects; one that does not has the kit's
+# wrapper removed. The hooks directory gets a wrapper rather than a copy or a symlink: it follows
+# the kit through upgrades and needs no executable bit from the tarball. Until the kit is
+# installed it lets a commit through and says nothing was checked. A wrapper an older kit wrote
+# is rewritten; a project's own hook is never replaced. Each hook is decided on its own.
 need_hooks() {
   git rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
-  local hooks wrapper
+  local hooks root typescript=no
   hooks="$(git rev-parse --git-path hooks)"
+  root="$(git rev-parse --show-toplevel)"
+  if [ -f "$root/charter.json" ]; then
+    typescript="$(node -e '
+      const manifest = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")) ?? {}
+      const workspaces = Object.values(manifest.workspaces ?? {})
+      console.log(workspaces.some((modules) => Array.isArray(modules) && modules.includes("typescript")) ? "yes" : "no")
+    ' "$root/charter.json" 2>/dev/null)" || die "charter.json is not valid JSON." "Fix it, then run this again."
+  fi
   # Read with `read`, not `$(cat <<…)`: bash 3.2 misparses the quotes in a heredoc inside a
   # command substitution.
-  IFS= read -r -d '' wrapper <<'HOOK' || true
+  local commit_msg pre_commit
+  IFS= read -r -d '' commit_msg <<'HOOK' || true
 #!/bin/sh
 # charter commit-msg
 f=node_modules/charter/core/hooks/commit-msg
@@ -174,20 +217,21 @@ if [ ! -f "$f" ]; then
 fi
 exec bash "$f" "$@"
 HOOK
-  if [ -e "$hooks/commit-msg" ] || [ -L "$hooks/commit-msg" ]; then
-    # dev-kit is the kit's name before 3.0; a wrapper it wrote is ours to rewrite too.
-    if ! grep -qxE '# (charter|dev-kit) commit-msg' "$hooks/commit-msg" 2>/dev/null; then
-      note "$hooks/commit-msg is this project's own, so charter's is not installed."
-      note "To enforce the commit rule, call node_modules/charter/core/hooks/commit-msg \"\$1\" from it."
-      return 0
-    fi
-    # git skips a hook without its executable bit, silently, so the current text alone is not enough.
-    [ "$(cat "$hooks/commit-msg")" = "${wrapper%$'\n'}" ] && [ -x "$hooks/commit-msg" ] && return 0
-  fi
-  mkdir -p "$hooks"
-  printf '%s' "$wrapper" > "$hooks/commit-msg"
-  chmod +x "$hooks/commit-msg"
-  ok "commit-msg hook"
+  IFS= read -r -d '' pre_commit <<'HOOK' || true
+#!/bin/sh
+# charter pre-commit
+f=node_modules/charter/core/hooks/pre-commit
+if [ ! -f "$f" ]; then
+  echo "charter: $f is missing, so the staged files were not checked. Run npm install." >&2
+  exit 0
+fi
+exec bash "$f" "$@"
+HOOK
+  # dev-kit is the kit's name before 3.0; a commit-msg wrapper it wrote is ours to rewrite too.
+  _hook "$hooks" commit-msg yes "$commit_msg" 'charter|dev-kit' \
+    'To enforce the commit rule, call node_modules/charter/core/hooks/commit-msg "$1" from it.'
+  _hook "$hooks" pre-commit "$typescript" "$pre_commit" charter \
+    'To check formatting before a commit, call node_modules/charter/core/hooks/pre-commit from it.'
 }
 
 # Copies the template and says so. Whatever else the project wants to tell the reader about the
