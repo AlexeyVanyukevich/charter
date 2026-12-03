@@ -9,8 +9,20 @@
 // path PATH gives for it. Spec: docs/superpowers/specs/2026-12-02-node-preflight-design.md.
 
 import { spawnSync } from 'node:child_process'
-import { existsSync, realpathSync, writeSync } from 'node:fs'
-import { posix, win32 } from 'node:path'
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs'
+import { join, posix, win32 } from 'node:path'
 
 // ── output ───────────────────────────────────────────────────────────────────
 
@@ -201,4 +213,255 @@ export function run(name, args = [], options = {}) {
   const result = spawnStart(start, { stdio: 'inherit', ...options })
   if (result.error) die(`${name} could not be started: ${result.error.message}`)
   return result.status ?? 1
+}
+
+/** A program that failed stops the script, naming it and its status, as `set -e` would. */
+function stopOnFailure(name, args, status) {
+  if (status !== 0)
+    die(`${[name, ...args].join(' ')} failed with status ${status}.`, 'Fix the cause above, then run this again.')
+}
+
+// ── environment ──────────────────────────────────────────────────────────────
+
+/**
+ * Loads `.env` into `process.env`, as lib.sh's load_env_file does: the environment wins over the
+ * file, the grammar is plain `KEY=value` (no quoting, no expansion, `#` starts a comment, a value
+ * may hold `=`), and a missing file is normal. A CRLF file reads as an LF one.
+ */
+export function loadEnvFile() {
+  if (!existsSync('.env')) return
+  for (const raw of readFileSync('.env', 'utf8').split('\n')) {
+    const line = raw.replace(/\r$/, '')
+    if (line === '' || line.startsWith('#')) continue
+    const at = line.indexOf('=')
+    const key = at === -1 ? line : line.slice(0, at)
+    if (process.env[key]) continue
+    process.env[key] = at === -1 ? line : line.slice(at + 1)
+  }
+}
+
+/**
+ * Copies `.env.example` to `.env` when there is none, and says so. Returns true when it created
+ * the file, where lib.sh's need_env returns non-zero, so a caller notes what only it knows.
+ */
+export function needEnv() {
+  if (existsSync('.env')) return false
+  step('Creating .env from .env.example')
+  copyFileSync('.env.example', '.env')
+  return true
+}
+
+// ── preflight ────────────────────────────────────────────────────────────────
+
+export function needDocker() {
+  const info = ask('docker', ['info'], { stdio: 'ignore' })
+  if (info === null) die('Docker is not installed.', 'Install Docker Desktop, then run this again.')
+  if (info.status !== 0)
+    die('Docker is installed but not running.', 'Start Docker Desktop and wait for it to report ready.')
+}
+
+/**
+ * The running Node against the floor, `CHARTER_NODE_MIN` (default 24): an older one warns and
+ * the script goes on. With no `node` on `PATH` for the programs the kit starts, it stops with
+ * `CHARTER_NODE_HINT`, or the default advice.
+ */
+export function needNode() {
+  const min = process.env.CHARTER_NODE_MIN || '24'
+  const hint = process.env.CHARTER_NODE_HINT || `Install Node ${min} or newer.`
+  if (findProgram('node') === null) die('Node is not installed.', hint)
+  const major = Number(process.versions.node.split('.')[0])
+  if (major < Number(min)) {
+    err(`${YELLOW}! Node ${process.version} is older than the required ${min}.${OFF}\n`)
+    note(`nvm use   (or install Node ${min}) — continuing anyway`)
+  }
+}
+
+/**
+ * Runs `name` with `args`, a GitHub token in its environment only: `GITHUB_TOKEN` when the
+ * environment has one, as CI does, else the GitHub CLI's login. Stops when there is none, or
+ * when the program fails.
+ */
+export function withGithubToken(name, args = []) {
+  let token = process.env.GITHUB_TOKEN || ''
+  if (token === '') {
+    const login = ask('gh', ['auth', 'token'])
+    if (login === null)
+      die(
+        'Installing needs a GitHub token, and the GitHub CLI is not installed.',
+        'Install it from https://cli.github.com, then: gh auth login && gh auth refresh -s read:packages',
+      )
+    token = login.status === 0 ? login.stdout.trim() : ''
+    if (token === '')
+      die(
+        'Installing needs a GitHub token, and the GitHub CLI is not signed in.',
+        'gh auth login && gh auth refresh -s read:packages',
+      )
+  }
+  stopOnFailure(name, args, run(name, args, { env: { ...process.env, GITHUB_TOKEN: token } }))
+}
+
+/**
+ * Installs the dependencies when `node_modules` is missing. A project whose `.npmrc` reads
+ * `${GITHUB_TOKEN}` installs with a token; one that does not never needs the GitHub CLI.
+ */
+export function needDeps() {
+  if (existsSync('node_modules')) return
+  step('Installing dependencies')
+  let npmrc = ''
+  try {
+    npmrc = readFileSync('.npmrc', 'utf8')
+  } catch {
+    // No .npmrc: nothing asks for a token.
+  }
+  if (npmrc.includes('GITHUB_TOKEN')) withGithubToken('npm', ['install'])
+  else stopOnFailure('npm', ['install'], run('npm', ['install']))
+}
+
+/** Whether `id` is a plain plugin id: `<name>@<marketplace>`, nothing but letters, digits, `.`, `_`, `-`. */
+export const isPlainPluginId = (id) => /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/.test(id)
+
+/**
+ * Installs, at project scope, each plugin `.claude/settings.json` turns on and this machine lacks
+ * for this repository, registering the official marketplace first where Claude Code never ran.
+ * Without Claude Code (CI) it notes the skip.
+ */
+export function needPlugins() {
+  if (!existsSync('.claude/settings.json')) return
+  let wanted = []
+  try {
+    const settings = JSON.parse(readFileSync('.claude/settings.json', 'utf8'))
+    wanted = Object.entries(settings.enabledPlugins ?? {})
+      .filter(([, on]) => on === true)
+      .map(([id]) => id)
+  } catch {
+    die('.claude/settings.json is not valid JSON.', 'Fix it, then run this again.')
+  }
+  if (wanted.length === 0) return
+
+  const claude = startOf('claude', [])
+  if (claude === null) {
+    note('Claude Code is not installed; skipping its plugins')
+    return
+  }
+  // Through cmd.exe, an id is part of a command line, and a batch file reads its arguments again:
+  // an odd one is refused before anything starts, though startOf escapes it.
+  if (claude.viaCmd)
+    for (const id of wanted)
+      if (!isPlainPluginId(id))
+        die(
+          `The plugin id ${id} in .claude/settings.json is not a plain <name>@<marketplace>.`,
+          'Fix it, then run this again.',
+        )
+
+  // Installed for this repository means a project-scope entry whose projectPath is this
+  // directory. Both sides go through the native realpath: on Windows the other keeps an 8.3 short
+  // name and the case it was given.
+  const real = (path) => {
+    try {
+      return realpathSync.native(path)
+    } catch {
+      return path
+    }
+  }
+  // Claude Code's own error goes to the terminal, as in lib.sh, so a stop can be told apart from
+  // another. No stdin: a claude that asked would wait for an answer nobody gives.
+  const answer = { stdio: ['ignore', 'pipe', 'inherit'] }
+  const quiet = { stdio: ['ignore', 'ignore', 'inherit'] }
+  let missing = []
+  try {
+    const listed = ask('claude', ['plugin', 'list', '--json'], answer)
+    if (listed === null || listed.status !== 0) throw new Error('not listed')
+    const here = real('.')
+    const have = new Set(
+      JSON.parse(listed.stdout)
+        .filter((p) => p.scope === 'project' && real(p.projectPath) === here)
+        .map((p) => p.id),
+    )
+    missing = wanted.filter((id) => !have.has(id))
+  } catch {
+    die("Could not list Claude Code's installed plugins.", 'Run: claude plugin list')
+  }
+  if (missing.length === 0) return
+
+  step('Installing Claude Code plugins')
+  if (missing.some((id) => id.endsWith('@claude-plugins-official'))) {
+    let registered = false
+    try {
+      const markets = ask('claude', ['plugin', 'marketplace', 'list', '--json'], answer)
+      registered =
+        markets?.status === 0 && JSON.parse(markets.stdout).some((m) => m.name === 'claude-plugins-official')
+    } catch {
+      // Not JSON: not registered.
+    }
+    if (!registered) {
+      const added = ask('claude', ['plugin', 'marketplace', 'add', 'anthropics/claude-plugins-official'], quiet)
+      if (added?.status !== 0)
+        die(
+          "Could not add Claude Code's official plugin marketplace.",
+          'Run: claude plugin marketplace add anthropics/claude-plugins-official',
+        )
+    }
+  }
+  for (const id of missing) {
+    const installed = ask('claude', ['plugin', 'install', id, '--scope', 'project'], quiet)
+    if (installed?.status !== 0)
+      die(`Could not install the Claude Code plugin ${id}.`, `Run: claude plugin install ${id} --scope project`)
+    ok(id)
+  }
+}
+
+// lib.sh's wrapper, byte for byte, with LF ends: a hook either form wrote is the other's.
+const WRAPPER = `#!/bin/sh
+# charter commit-msg
+f=node_modules/charter/core/hooks/commit-msg
+if [ ! -f "$f" ]; then
+  echo "charter: $f is missing, so this message was not checked. Run npm install." >&2
+  exit 0
+fi
+exec bash "$f" "$@"
+`
+
+/**
+ * Installs the commit-msg wrapper where git looks for hooks. A wrapper an older kit wrote,
+ * dev-kit's included, is rewritten; a project's own hook is never replaced. Outside a repository,
+ * or with no git, there is nothing to install into.
+ */
+export function needHooks() {
+  const inside = ask('git', ['rev-parse', '--is-inside-work-tree'])
+  if (inside === null || inside.status !== 0) return
+  const hooks = ask('git', ['rev-parse', '--git-path', 'hooks']).stdout.trim()
+  const hook = join(hooks, 'commit-msg')
+  let present = false
+  try {
+    lstatSync(hook)
+    present = true
+  } catch {
+    // No hook yet.
+  }
+  if (present) {
+    let text = ''
+    try {
+      text = readFileSync(hook, 'utf8')
+    } catch {
+      // A link to nothing is no wrapper of ours.
+    }
+    if (!text.split('\n').some((line) => /^# (charter|dev-kit) commit-msg$/.test(line))) {
+      note(`${hooks}/commit-msg is this project's own, so charter's is not installed.`)
+      note('To enforce the commit rule, call node_modules/charter/core/hooks/commit-msg "$1" from it.')
+      return
+    }
+    // git skips a hook without its executable bit, silently. On Windows, where Node sees no bit,
+    // git runs a hook by its #! line, and access says so.
+    let executable = true
+    try {
+      accessSync(hook, constants.X_OK)
+    } catch {
+      executable = false
+    }
+    if (text.replace(/\n+$/, '') === WRAPPER.replace(/\n$/, '') && executable) return
+  }
+  mkdirSync(hooks, { recursive: true })
+  writeFileSync(hook, WRAPPER)
+  chmodSync(hook, 0o755)
+  ok('commit-msg hook')
 }

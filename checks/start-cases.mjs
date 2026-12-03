@@ -5,7 +5,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ask, colours, npmScript, startOf } from '../core/lib.mjs'
+import { ask, colours, isPlainPluginId, npmScript, startOf } from '../core/lib.mjs'
 
 let failed = 0
 const check = (name, actual, expected) => {
@@ -188,6 +188,28 @@ const START_ROWS = [
 ]
 for (const row of START_ROWS) check(`startOf: ${row.name}`, startOf(row.program, row.args, row.where), row.is)
 
+// ── plugin ids ───────────────────────────────────────────────────────────────
+
+// needPlugins refuses an id outside this pattern before a claude.cmd sees it.
+const PLUGIN_ROWS = [
+  { id: 'superpowers@claude-plugins-official', plain: true },
+  { id: 'a.b_c-9@my-market.2', plain: true },
+  { id: 'noat', plain: false },
+  { id: '@market', plain: false },
+  { id: 'name@', plain: false },
+  { id: 'a@b@c', plain: false },
+  { id: 'a b@m', plain: false },
+  { id: 'a&b@m', plain: false },
+  { id: 'a%OS%@m', plain: false },
+  { id: 'a^b@m', plain: false },
+  { id: 'a|b@m', plain: false },
+  { id: 'a"b@m', plain: false },
+  { id: 'a/b@m', plain: false },
+  { id: 'é@m', plain: false },
+  { id: 'a@m\n', plain: false },
+]
+for (const row of PLUGIN_ROWS) check(`isPlainPluginId: ${JSON.stringify(row.id)}`, isPlainPluginId(row.id), row.plain)
+
 // ── colours ──────────────────────────────────────────────────────────────────
 
 check('colours on a terminal', colours(true), { BOLD: '\x1b[1m', DIM: '\x1b[2m', RED: '\x1b[31m', GREEN: '\x1b[32m', YELLOW: '\x1b[33m', OFF: '\x1b[0m' })
@@ -245,5 +267,5 @@ if (process.platform === 'win32') {
 
 if (failed > 0) process.exit(1)
 console.log(
-  `  ✓ ${SCRIPT_ROWS.length + 1} npm script rows, ${START_ROWS.length} start rows and 2 colour rows hold${real ? `, and a real .cmd started through cmd.exe handed on ${REAL_ARGS.length} arguments as given` : ''}`,
+  `  ✓ ${SCRIPT_ROWS.length + 1} npm script rows, ${START_ROWS.length} start rows, ${PLUGIN_ROWS.length} plugin id rows and 2 colour rows hold${real ? `, and a real .cmd started through cmd.exe handed on ${REAL_ARGS.length} arguments as given` : ''}`,
 )

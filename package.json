@@ -22,6 +22,7 @@
   },
   "exports": {
     "./package.json": "./package.json",
+    "./core/lib": "./core/lib.mjs",
     "./stacks/typescript/tsconfig": "./stacks/typescript/tsconfig.json",
     "./stacks/typescript/prettier": "./stacks/typescript/prettier.json",
     "./stacks/node/tsconfig": "./stacks/node/tsconfig.json",
