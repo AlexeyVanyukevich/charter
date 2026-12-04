@@ -3,6 +3,10 @@
   "plugins": ["react", "jsx-a11y"],
   "rules": {
     "react/react-in-jsx-scope": "off",
+    "jsx-a11y/no-noninteractive-tabindex": [
+      "error",
+      { "tags": ["section"], "roles": ["tabpanel"], "allowExpressionValues": true }
+    ],
     "typescript/no-misused-promises": [
       "error",
       { "checksVoidReturn": { "attributes": false } }
