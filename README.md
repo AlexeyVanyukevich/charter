@@ -706,6 +706,12 @@ file outside `files` that still holds the old version is listed after the cut, n
 search for a version also finds text that only mentions it. Specs, plans and `docs/backlog.md`
 are dated records and are left out of that list.
 
+**A copy of the version is the full `X.Y.Z`.** A document that carries only major.minor, such as
+"Version 1.2 holds …", is never bumped: it writes the full version and is listed in `files`.
+After a minor or major cut the report also names each tracked file that still holds the old
+major.minor on its own (not inside `1.2.3`, `11.2` or `1.25`), listed files included, and
+changes none. A patch cut runs no such search.
+
 **The title** is `vX.Y.Z — <what a consumer would notice>`. **The notes** hold, in order:
 *What's new* (minor and major only), *Fixes*, *Known gaps* (only when a consumer can hit one),
 and *Upgrading* — always, last, and never empty: at its least, the version to move to and that
