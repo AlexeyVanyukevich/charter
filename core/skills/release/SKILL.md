@@ -65,6 +65,11 @@ tracked files that still hold the old version and changes none of them: read eac
 person which are real copies of the version. Those mean `release.files` is incomplete; propose
 the fix, and do not amend the release commit unasked.
 
+After a minor or major cut it also lists files that still hold the old major.minor on its own
+(`<file> still holds 1.2 on its own`), changing none. A copy of the version is the full `X.Y.Z`:
+for a real copy among them, propose writing the full version there and listing the file in
+`release.files`, and do not amend the release commit unasked.
+
 A refusal stops the release: show it, and stop.
 
 ## 6. Publish
