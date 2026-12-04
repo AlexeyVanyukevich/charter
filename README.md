@@ -276,7 +276,7 @@ session has no skill.
 | `typescript` | `typescript.md` | `**/*.{ts,tsx,mts,cts}`, `**/tsconfig*.json` | Compiler strictness, no `any` in hand-written code |
 | `node` | `typescript.md` | `**/*.{ts,mts,cts}`, `**/tsconfig*.json` | NodeNext's `.js` imports, the `typebox` package, the one accepted `any` |
 | `react` | `typescript.md` | `**/*.{ts,tsx}` | Bundler resolution: no extension on relative imports |
-| `react` | `widgets.md` | `**/*.tsx` | React Aria — its hooks in a component kit; `jsx-a11y` findings are fixed, not silenced |
+| `react` | `widgets.md` | `**/*.tsx` | React Aria — its hooks in a component kit; `jsx-a11y` findings are fixed, not silenced; a scrolling region is a labelled `<section tabIndex={0}>` |
 | `playwright` | `journeys.md` | `tests/ui/**` | `page.getByRole` and `@axe-core/playwright`'s `AxeBuilder` |
 
 The `frontend` domain repeats nothing an element-level linter catches, so it holds only beside a
@@ -422,6 +422,7 @@ These rules are turned off, or given an option, because they flagged code that w
 | `oxc/no-async-endpoint-handlers` | node | Written for Express; Fastify awaits an async handler |
 | `no-explicit-any` under `**/migrations/**` | node | `Kysely<any>`, the node rule's one accepted `any` |
 | `react/react-in-jsx-scope` | react | Wrong under `jsx: react-jsx` |
+| `jsx-a11y/no-noninteractive-tabindex`, `tags: ["section"]` | react | A scroll region must be a Tab stop (WCAG 2.1.1, axe's `scrollable-region-focusable`) |
 | `no-misused-promises`, `checksVoidReturn.attributes: false` | react | An async handler in a JSX attribute is the React idiom |
 | `vitest/valid-expect`, `maxArgs: 2` | vitest | Vitest's `expect` takes a message |
 | `vitest/no-conditional-expect` | vitest | A dataset runner checks rows differently by design |
