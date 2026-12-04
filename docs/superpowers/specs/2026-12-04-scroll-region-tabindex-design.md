@@ -1,6 +1,6 @@
 # charter — scroll regions in the react lint stack
 
-Status: **approved**, 2026-12-04.
+Status: **built**, 2026-12-04.
 
 > **This is a decision record, not a description of the system.**
 >
