@@ -52,6 +52,9 @@ node|any.ts|typescript(no-explicit-any)
 react|onclick.tsx|-
 react|key.tsx|react(jsx-key)
 react|a11y.tsx|jsx-a11y(click-events-have-key-events) jsx-a11y(no-static-element-interactions)
+react|tabpanel.tsx|-
+react|article-tabindex.tsx|jsx-a11y(no-noninteractive-tabindex)
+react|scroll-region.tsx|-
 typescript|a11y.tsx|-
 typescript vitest|focused.test.ts|vitest(no-focused-tests)
 typescript vitest|message.test.ts|-
