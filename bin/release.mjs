@@ -215,7 +215,7 @@ export function cut(root, wanted) {
     if (!existsSync(path) || !readFileSync(path, 'utf8').includes(current)) {
       throw new KitError(
         `${file} does not hold ${current}, so release.files in ${manifestFile} has gone stale.`,
-        `Remove ${file} from the list, or bring it back to ${current}.`,
+        `Remove ${file} from the list, or bring it back to ${current}; a copy holds the full X.Y.Z, never ${current.split('.').slice(0, 2).join('.')} alone.`,
       )
     }
   }
@@ -261,5 +261,26 @@ export function cut(root, wanted) {
   console.log(`✓ committed chore: release ${version} — ${files.join(', ')}`)
   console.log(`✓ tagged v${version}`)
   for (const file of stray) console.log(`  ${file} still holds ${current}: check it, it was not changed`)
+  // A minor or major cut also looks for the old major.minor standing alone, and changes nothing.
+  // POSIX ERE has no lookaround, so the edges are explicit: not after a digit or ".", not before a
+  // digit or "." and a digit.
+  const [oldMajor, oldMinor] = current.split('.')
+  const [newMajor, newMinor] = version.split('.')
+  if (oldMajor !== newMajor || oldMinor !== newMinor) {
+    const short = `${oldMajor}.${oldMinor}`
+    const pattern = `(^|[^0-9.])${oldMajor}\\.${oldMinor}($|[^0-9.]|\\.($|[^0-9]))`
+    try {
+      const alone = git(root, 'grep', '-l', '-E', '-e', pattern, '--', '.', ...dated)
+        .split('\n')
+        .filter((file) => file !== '' && file !== 'package.json' && !lockfiles.includes(file))
+      for (const file of alone) {
+        console.log(
+          `  ${file} still holds ${short} on its own: check it, it was not changed — a copy of the version is the full ${version}, listed in release.files`,
+        )
+      }
+    } catch {
+      // git grep exits 1 when nothing matches.
+    }
+  }
   console.log(`\nNothing is pushed. To publish: git push origin main v${version}`)
 }

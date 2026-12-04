@@ -200,6 +200,67 @@ commit 'fix: after'
 out="$(release patch 2>&1)" || { echo "  ✗ charter release patch failed:"; echo "$out"; exit 1; }
 [ "$(cd "$r" && git describe --tags)" = v1.3.1 ] || fail "charter release patch did not tag v1.3.1"
 
+# A minor cut also names the files that still hold the old major.minor on its own, and changes none.
+# A project of its own: its listed README holds both the full version and a standalone 1.2.
+# line | does the old major.minor stand on its own in it? (yes | no)
+cut_project
+rows=()
+while IFS='|' read -r line standalone; do
+  [ -n "$line" ] || continue
+  rows+=("$line|$standalone")
+done <<'ROWS'
+1.2 holds the session|yes
+Version 1.2|yes
+Version 1.2 holds the session|yes
+tagged v1.2 today|yes
+Fixed in 1.2.|yes
+Fixed in 1.2. Then more.|yes
+Fixed in 1.2, then more.|yes
+Fixed in 1.2.3 only|no
+Fixed in 11.2 only|no
+Fixed in 1.25 only|no
+Fixed in 0.1.2 only|no
+ROWS
+(
+  cd "$r"
+  printf 'Install: "app": "^1.2.3"\nSee Version 1.2 for details.\n' > README.md
+  printf 'Version 1.2 holds the session.\n' > unlisted.md
+  mkdir -p rows docs/superpowers/specs
+  printf 'Found in 1.2 on its own.\n' > docs/backlog.md
+  printf 'Found in 1.2 on its own.\n' > docs/superpowers/specs/2026-01-01-y-design.md
+  i=0
+  for row in "${rows[@]}"; do
+    i=$((i + 1))
+    printf '%s\n' "${row%|*}" > "rows/r$i.txt"
+  done
+  git add -A && git commit -qm 'feat(lib): add need_tools' && git push -q origin main
+)
+readme_before="$(cat "$r/README.md")"
+out="$(release 1.3.0 2>&1)" || { echo "  ✗ charter release 1.3.0 failed:"; echo "$out"; exit 1; }
+on_own() { grep -qE "^  $1 still holds 1\.2 on its own: check it, it was not changed — a copy of the version is the full 1\.3\.0, listed in release\.files\$" <<< "$out"; }
+on_own unlisted.md || fail "an unlisted file holding 1.2 on its own was not reported: $out"
+on_own README.md || fail "a listed file holding 1.2 on its own was not reported: $out"
+[ "$(cat "$r/unlisted.md")" = 'Version 1.2 holds the session.' ] || fail "a file holding 1.2 on its own was changed"
+[ "$(cat "$r/README.md")" = "${readme_before//1.2.3/1.3.0}" ] || fail "a listed file changed beyond its full version: $(cat "$r/README.md")"
+for dated in docs/backlog.md docs/superpowers/specs/2026-01-01-y-design.md; do
+  grep -qF "$dated still holds" <<< "$out" && fail "a dated record, $dated, was reported: $out"
+done
+i=0
+for row in "${rows[@]}"; do
+  i=$((i + 1))
+  if [ "${row##*|}" = yes ]; then
+    on_own "rows/r$i\.txt" || fail "'${row%|*}' was not reported as holding 1.2 on its own: $out"
+  else
+    on_own "rows/r$i\.txt" && fail "'${row%|*}' was reported as holding 1.2 on its own: $out"
+  fi
+done
+[ "$(cd "$r" && git show --name-only --format= HEAD | sort | tr '\n' ' ')" = 'README.md package-lock.json package.json ' ] ||
+  fail "the release commit holds $(cd "$r" && git show --name-only --format= HEAD | tr '\n' ' '), not the version's copies alone"
+# A patch cut keeps the major and minor, so it looks for none: a file holding 1.3 on its own is not reported.
+(cd "$r" && printf 'Version 1.3 holds.\n' > current.md && git add -A && git commit -qm 'fix: note the version' && git push -q origin main)
+out="$(release patch 2>&1)" || { echo "  ✗ charter release patch failed:"; echo "$out"; exit 1; }
+grep -qF 'on its own' <<< "$out" && fail "a patch cut reported a major.minor copy: $out"
+
 # With npm workspaces, the root's version and its entries in the lockfile move; a workspace's do not.
 fresh
 (
@@ -233,6 +294,7 @@ a lower version|:|1.0.0|1.0.0 is not above
 a tag that exists off main|git switch -q -c side && git commit -q --allow-empty -m 'fix: side' && git tag v1.3.0 && git switch -q main && git branch -q -D side|1.3.0|v1.3.0 already exists
 a listed file without the version|printf 'Install: "app": "^1.2.2"\n' > README.md && git commit -qam 'docs: old range' && git push -q origin main|1.3.0|README.md does not hold 1.2.3
 a listed file that is missing|git rm -q README.md && git commit -qm 'docs: drop the readme' && git push -q origin main|1.3.0|README.md does not hold 1.2.3
+a listed file holding only the major.minor|printf 'Install: "app": "^1.2"\n' > README.md && git commit -qam 'docs: short range' && git push -q origin main|1.3.0|never 1.2 alone
 package.json ahead of the tag|sed -i.bak 's/1.2.3/1.2.4/' package.json && rm package.json.bak && git commit -qam 'chore: bump by hand' && git push -q origin main|1.3.0|package.json says 1.2.4
 not a version|:|banana|banana
 ROWS
