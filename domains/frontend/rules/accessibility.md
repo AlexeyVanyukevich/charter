@@ -9,9 +9,8 @@ paths:
 **The interface meets WCAG 2.2 at level AA, and a failure against it is a bug.** It goes in
 the backlog like any other, not on a list of improvements for later.
 
-Lint checks one element at a time: a `div` with a click handler, a missing `alt`, an invalid
-ARIA attribute. What it cannot see is below, and it is where generated UI fails — the pixels
-match and the accessibility tree is empty.
+Lint checks one element at a time: a click handler on a `div`, a missing `alt`, a bad ARIA
+attribute. It cannot see what is below, where generated UI fails: pixels match, tree empty.
 
 **A composite widget's behaviour — keyboard model, focus, ARIA wiring — comes from the
 platform or the primitive library the stack names, never from code written for the occasion.**
