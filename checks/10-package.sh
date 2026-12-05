@@ -48,6 +48,52 @@ outside="$(grep -vE '^(bin|core|domains|stacks)/|^package\.json$|^README\.md$' \
   exit 1
 }
 
+# The fixture's tools are pinned, so ./check changes only with a commit. This runs before the
+# install: a range or a stray dependency is named here, not lost in a registry error.
+exact_re='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+is_exact() { [[ "$1" =~ $exact_re ]]; }
+
+# Each row: expected verdict, then the specifier. The verdict is data, not a second pattern.
+specifier_rows=(
+  'rejected|^1.2.3'
+  'rejected|~1.2.3'
+  'rejected|>=1.2.3'
+  'rejected|1.x'
+  'rejected|*'
+  'rejected|latest'
+  'rejected|1.2'
+  'rejected|'
+  'accepted|1.2.3'
+  'accepted|7.0.2009'
+  'accepted|1.0.0-rc.1'
+)
+pin_failed=0
+for row in "${specifier_rows[@]}"; do
+  expected="${row%%|*}"
+  spec="${row#*|}"
+  if is_exact "$spec"; then got=accepted; else got=rejected; fi
+  [ "$got" = "$expected" ] || {
+    echo "  ✗ '$spec' expected $expected, got $got"
+    pin_failed=1
+  }
+done
+
+# The path goes in as an argument, as below.
+while IFS=$'\t' read -r kind pkg spec; do
+  [ -n "$kind" ] || continue
+  if [ "$kind" = dev ]; then
+    is_exact "$spec" || { echo "  ✗ $pkg: '$spec' is not an exact version"; pin_failed=1; }
+  elif [ "$pkg" != charter ]; then
+    echo "  ✗ $pkg: '$spec' under dependencies; only charter belongs there"
+    pin_failed=1
+  fi
+done < <(node -e '
+  const m = require(require("path").resolve(process.argv[1]))
+  for (const [k, v] of Object.entries(m.devDependencies ?? {})) console.log(["dev", k, v].join("\t"))
+  for (const [k, v] of Object.entries(m.dependencies ?? {})) console.log(["dep", k, v].join("\t"))
+' "$fixture/package.json")
+[ "$pin_failed" = 0 ] || exit 1
+
 # A consumer must be able to resolve the package by name. This is what every later module
 # rides on, so it is checked once here rather than in each of them.
 ( cd "$fixture" && npm install --silent --no-audit --no-fund )
