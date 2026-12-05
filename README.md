@@ -737,6 +737,13 @@ proves one module's contract by running the tool a consumer would actually run â
 the fixture, `prettier` against a deliberately unformatted file â€” from `tests/fixture/`, a real
 consumer project that installs this package by relative path.
 
+The fixture's tools are pinned to exact versions, so the result of `./check` changes only with
+a commit, and `./check 10` refuses a range. `npm outdated`, run in `tests/fixture`, shows how
+far the pins are behind. A pin moves in a commit of its own, after `./check` passes with the
+new version. The fixture's lockfile stays ignored, because its `file:../..` entry would hold
+charter's own version. Transitive packages, such as those of `jsdom` and `html-validate`, can
+still drift.
+
 ## Adding a module
 
 Write the check first. It is the only test this repository has, and a module that ships without
