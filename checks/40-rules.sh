@@ -137,7 +137,8 @@ holders() {
 # How a transcript is read and its model judged, as rows: they run where the CLI is absent too.
 node ../../checks/transcript-cases.mjs
 
-# Skipped where the CLI is absent: the assertions above hold on their own.
+# Opt-in, with CHARTER_SESSION_CHECK=1: it starts 13 real `claude -p` sessions that use the
+# maintainer's Claude account, so a plain ./check skips it. The assertions above hold on their own.
 #
 # The session runs in a scratch consumer holding the unpacked `npm pack` tarball, set up by a real
 # `charter init`, so the hook, the manifest and sync are proven together. The mirror is deleted
@@ -146,7 +147,7 @@ node ../../checks/transcript-cases.mjs
 # It does not run in the fixture: the fixture's `file:` install is a symlink out of the project,
 # and Claude Code does not follow an import whose real path lies outside the project. The fixture
 # would fail where every registry or git consumer, who gets a real directory, succeeds.
-if [ -z "${CHARTER_SKIP_SESSION_CHECK:-}" ] && command -v claude >/dev/null 2>&1; then
+if [ "${CHARTER_SESSION_CHECK:-}" = 1 ] && command -v claude >/dev/null 2>&1; then
   # Its physical path, as the session sees it: on macOS mktemp's /var is a link to /private/var.
   consumer="$(cd "$(mktemp -d)" && pwd -P)"
   trap 'rm -rf "$consumer"' EXIT
@@ -255,8 +256,11 @@ if [ -z "${CHARTER_SKIP_SESSION_CHECK:-}" ] && command -v claude >/dev/null 2>&1
   echo "    read core at once and http.md only in a matching file, as answered and as each transcript shows;"
   echo "    and a fresh session lists the release and mockup skills its hook wrote"
   echo "    sessions answered on: ${distinct:-no model}"
+elif [ "${CHARTER_SESSION_CHECK:-}" = 1 ]; then
+  echo "  ✗ the live session was asked for (CHARTER_SESSION_CHECK=1) but no claude CLI was found"
+  exit 1
 else
-  echo "  · session check skipped (no claude CLI, or CHARTER_SKIP_SESSION_CHECK set)"
+  echo "  · session check skipped (set CHARTER_SESSION_CHECK=1 to run the live session)"
 fi
 
 echo "  ✓ $checked rules: core loads always ($always lines), the rest by path; a backend"
