@@ -134,6 +134,9 @@ holders() {
 [ "$(holders "$path_fact")" = domains/backend/rules/http.md ] ||
   { echo "  ✗ $path_fact must live in domains/backend/rules/http.md alone; found: $(holders "$path_fact")"; exit 1; }
 
+# How a transcript is read and its model judged, as rows: they run where the CLI is absent too.
+node ../../checks/transcript-cases.mjs
+
 # Skipped where the CLI is absent: the assertions above hold on their own.
 #
 # The session runs in a scratch consumer holding the unpacked `npm pack` tarball, set up by a real
@@ -170,9 +173,31 @@ if [ -z "${CHARTER_SKIP_SESSION_CHECK:-}" ] && command -v claude >/dev/null 2>&1
     m.workspaces.web = ["frontend"]
     fs.writeFileSync(file, JSON.stringify(m, null, 2) + "\n")' "$consumer/charter.json"
 
-  # session <directory the session starts in> <file in it to read>: sets $answer, and $seen to
-  # what the session's transcript shows — `read <file>` for each Read, `rule <file>` for each path
-  # rule it loaded — and fails unless the session read the file asked for.
+  # transcript_of <session id>: sets $seen to what the session's transcript shows — `read <file>`
+  # for each Read, `rule <file>` for each path rule it loaded, `model <name>` for each model that
+  # answered — and $models to those names, or `no model`, and adds them to $all_models. Returns 2
+  # when there is no transcript, and 1, with the reason in $why, when the driver finds that the
+  # session answered on a model other than the one ANTHROPIC_MODEL asks for.
+  all_models=""
+  transcript_of() {
+    local transcript errors status=0 names
+    seen=""; why=""; models="no model"
+    transcript="$(find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" -name "$1.jsonl" 2>/dev/null | head -n 1 || true)"
+    [ -n "$transcript" ] || return 2
+    errors="$(mktemp)"
+    seen="$(node ../../checks/transcript-driver.mjs "$transcript" "$consumer" 2>"$errors")" || status=$?
+    why="$(cat "$errors")"
+    rm -f "$errors"
+    names="$(sed -n 's/^model //p' <<< "$seen")"
+    if [ -n "$names" ]; then
+      models="$(paste -sd, - <<< "$names" | sed 's/,/, /g')"
+      all_models+="$names"$'\n'
+    fi
+    return "$status"
+  }
+
+  # session <directory the session starts in> <file in it to read>: sets $answer, and $seen and
+  # $models from the session's transcript, and fails unless the session read the file asked for.
   #
   # The file is given absolute. Given a relative one, a workspace session often resolved it from
   # the repository root and was refused the read: the git status in its context lists this
@@ -180,45 +205,34 @@ if [ -z "${CHARTER_SKIP_SESSION_CHECK:-}" ] && command -v claude >/dev/null 2>&1
   # alone cannot tell a refused read from a rule that failed to load; the transcript can.
   #
   # On Windows, Git Bash hands node the consumer as C:/…, and a session names the same file as
-  # C:\…, or now and then as the /c/… it was given; each is brought to C:/… before comparing.
+  # C:\…, or now and then as the /c/… it was given; the driver brings each to C:/… before comparing.
   session() {
-    local id file transcript
+    local id file status=0
     file="$consumer/$1/$2"
     [ "$1" = . ] && file="$consumer/$2"
     id="$(node -e 'console.log(crypto.randomUUID())')"
     rm -rf "$consumer/.claude/rules/charter"
     answer="$( (cd "$consumer/$1" && claude -p "First use Read on $file and nothing else. Then answer from your loaded instructions only, never by searching files. Line 1: the date the backlog rule's example issue was found, or NONE. Line 2: the error code for a write whose Origin is not the app's own, or NONE. Nothing else." \
       --session-id "$id" --disallowedTools Bash Grep Glob Edit Write Agent WebFetch WebSearch < /dev/null 2>&1 || true) | tr -d '`')"
-    transcript="$(find "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" -name "$id.jsonl" 2>/dev/null | head -n 1 || true)"
-    [ -n "$transcript" ] || { echo "  ✗ run $run, started $at: no transcript for session $id, so what it loaded is unknown"; exit 1; }
-    seen="$(node -e '
-      const [transcript, consumer] = process.argv.slice(1)
-      const slashed = (path) => path.replaceAll("\\", "/").replace(/^\/([a-z])\//i, "$1:/").replace(/^[a-z]:/, (drive) => drive.toUpperCase())
-      const within = (path, dir) => (slashed(path).startsWith(slashed(dir) + "/") ? slashed(path).slice(slashed(dir).length + 1) : null)
-      for (const line of require("fs").readFileSync(transcript, "utf8").split("\n")) {
-        let entry
-        try { entry = JSON.parse(line) } catch { continue }
-        for (const part of entry?.type === "assistant" ? entry.message?.content ?? [] : [])
-          if (part?.type === "tool_use" && part.name === "Read") console.log(`read ${within(part.input?.file_path ?? "", consumer) ?? part.input?.file_path}`)
-        const rule = entry?.type === "attachment" && entry.attachment?.type === "nested_memory" ? within(entry.attachment.path ?? "", `${consumer}/.claude/rules/charter`) : null
-        if (rule) console.log(`rule ${rule}`)
-      }' "$transcript" "$consumer")"
+    transcript_of "$id" || status=$?
+    [ "$status" -ne 2 ] || { echo "  ✗ run $run, started $at: no transcript for session $id, so what it loaded is unknown. Model: $models"; exit 1; }
+    [ "$status" -eq 0 ] || { echo "  ✗ run $run, started $at: $why Model: $models"; exit 1; }
     grep -qxF "read ${file#"$consumer"/}" <<< "$seen" ||
-      { echo "  ✗ run $run, started $at: asked to read ${file#"$consumer"/}, the session did not. Answered: $(tr '\n' ' ' <<< "$answer") Saw: $(tr '\n' ' ' <<< "$seen")"; exit 1; }
+      { echo "  ✗ run $run, started $at: asked to read ${file#"$consumer"/}, the session did not. Model: $models. Answered: $(tr '\n' ' ' <<< "$answer") Saw: $(tr '\n' ' ' <<< "$seen")"; exit 1; }
   }
   for run in 1 2 3; do
     for dir in . server; do
       at="$([ "$dir" = . ] && echo 'at the root' || echo "in $dir/")"
       session "$dir" scripts/seed.ts
       ! grep -q '^rule .*/backend/http\.md$' <<< "$seen" ||
-        { echo "  ✗ run $run, started $at: http.md loaded outside its globs. Saw: $(tr '\n' ' ' <<< "$seen")"; exit 1; }
+        { echo "  ✗ run $run, started $at: http.md loaded outside its globs. Model: $models. Saw: $(tr '\n' ' ' <<< "$seen")"; exit 1; }
       grep -qF "$core_fact" <<< "$answer" && grep -qx 'NONE' <<< "$answer" && ! grep -qF "$path_fact" <<< "$answer" ||
-        { echo "  ✗ run $run, started $at: outside http.md's globs, wanted $core_fact and NONE. Got: $answer"; exit 1; }
+        { echo "  ✗ run $run, started $at: outside http.md's globs, wanted $core_fact and NONE. Model: $models. Got: $answer"; exit 1; }
       session "$dir" src/modules/issues/issue.routes.ts
       grep -q '^rule .*/backend/http\.md$' <<< "$seen" ||
-        { echo "  ✗ run $run, started $at: http.md did not load in a routes file. Saw: $(tr '\n' ' ' <<< "$seen")"; exit 1; }
+        { echo "  ✗ run $run, started $at: http.md did not load in a routes file. Model: $models. Saw: $(tr '\n' ' ' <<< "$seen")"; exit 1; }
       grep -qF "$core_fact" <<< "$answer" && grep -qx "$path_fact" <<< "$answer" ||
-        { echo "  ✗ run $run, started $at: http.md loaded in a routes file, but the answer lacked $core_fact or $path_fact. Got: $answer"; exit 1; }
+        { echo "  ✗ run $run, started $at: http.md loaded in a routes file, but the answer lacked $core_fact or $path_fact. Model: $models. Got: $answer"; exit 1; }
     done
   done
 
@@ -227,13 +241,20 @@ if [ -z "${CHARTER_SKIP_SESSION_CHECK:-}" ] && command -v claude >/dev/null 2>&1
   [ -f "$consumer/.claude/skills/charter-release/SKILL.md" ] || { echo "  ✗ init did not mirror the release skill"; exit 1; }
   [ -f "$consumer/.claude/skills/charter-mockup/SKILL.md" ] || { echo "  ✗ sync did not mirror frontend's mockup skill"; exit 1; }
   rm -rf "$consumer/.claude/skills"
+  skills_id="$(node -e 'console.log(crypto.randomUUID())')"
   answer="$( (cd "$consumer" && claude -p "List the name of every skill available to you whose name contains 'release' or 'mockup', one per line, or NONE. Nothing else." \
-    --disallowedTools Bash Grep Glob Read Edit Write Agent WebFetch WebSearch < /dev/null 2>&1 || true) | tr -d '`')"
+    --session-id "$skills_id" --disallowedTools Bash Grep Glob Read Edit Write Agent WebFetch WebSearch < /dev/null 2>&1 || true) | tr -d '`')"
+  status=0
+  transcript_of "$skills_id" || status=$?
+  [ "$status" -ne 2 ] || { echo "  ✗ the skills session: no transcript for session $skills_id, so what it loaded is unknown. Model: $models"; exit 1; }
+  [ "$status" -eq 0 ] || { echo "  ✗ the skills session: $why Model: $models"; exit 1; }
   grep -qx 'charter-release' <<< "$answer" && grep -qx 'charter-mockup' <<< "$answer" ||
-    { echo "  ✗ a session whose hook wrote the release and mockup skills did not list both. Got: $answer"; exit 1; }
+    { echo "  ✗ the skills session, whose hook wrote the release and mockup skills, did not list both. Model: $models. Got: $answer"; exit 1; }
+  distinct="$(sort -u <<< "$all_models" | sed '/^$/d' | paste -sd, - | sed 's/,/, /g')"
   echo "  ✓ three times over, a real session started at the root and one started in a workspace each"
   echo "    read core at once and http.md only in a matching file, as answered and as each transcript shows;"
   echo "    and a fresh session lists the release and mockup skills its hook wrote"
+  echo "    sessions answered on: ${distinct:-no model}"
 else
   echo "  · session check skipped (no claude CLI, or CHARTER_SKIP_SESSION_CHECK set)"
 fi
