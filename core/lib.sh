@@ -120,17 +120,26 @@ need_plugins() {
   # Installed for this repository means a project-scope entry whose projectPath is this directory.
   # Both sides go through realpath, because a temp or symlinked path is recorded resolved. It is
   # the native one, because on Windows the other keeps an 8.3 short name and the case it was given.
-  local missing
+  # claude's own status and output are kept apart from the filter's, so a stop names the cause.
+  local out cstatus=0 path missing
+  path="$(command -v claude)"
+  out="$(claude plugin list --json)" || cstatus=$?
+  _plugins_unlisted() { die "Could not list Claude Code's installed plugins: $path $1." "Run: claude plugin list"; }
+  [ "$cstatus" -eq 0 ] || _plugins_unlisted "exited with status $cstatus"
+  case "$out" in *[![:space:]]*) ;; *) _plugins_unlisted "printed nothing" ;; esac
   # shellcheck disable=SC2086
-  missing="$(claude plugin list --json | node -e '
+  missing="$(node -e '
     const fs = require("fs")
     const real = (p) => { try { return fs.realpathSync.native(p) } catch { return p } }
     const here = real(".")
-    const have = new Set(JSON.parse(fs.readFileSync(0, "utf8"))
+    let list
+    try { list = JSON.parse(fs.readFileSync(0, "utf8")) } catch { process.exit(2) }
+    if (!Array.isArray(list) || list.some((p) => p === null || typeof p !== "object")) process.exit(2)
+    const have = new Set(list
       .filter((p) => p.scope === "project" && real(p.projectPath) === here)
       .map((p) => p.id))
     for (const id of process.argv.slice(1)) if (!have.has(id)) console.log(id)
-  ' $wanted)" || die "Could not list Claude Code's installed plugins." "Run: claude plugin list"
+  ' $wanted <<< "$out")" || _plugins_unlisted "printed output that is not a JSON list"
   [ -n "$missing" ] || return 0
 
   step "Installing Claude Code plugins"

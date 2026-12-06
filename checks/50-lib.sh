@@ -153,7 +153,7 @@ cat > "$bin/claude" <<'FAKE'
 echo "$*" >> "$CLAUDE_LOG"
 case "$*" in
   "${FAKE_FAILS:-}") echo "claude: $* broke" >&2; exit 4 ;;
-  'plugin list --json') printf '%s' "${FAKE_INSTALLED:-[]}" ;;
+  'plugin list --json') [ "${FAKE_LIST:-}" = empty ] && exit 0; [ "${FAKE_LIST:-}" = killed ] && kill -TERM $$; printf '%s' "${FAKE_INSTALLED:-[]}" ;;
   'plugin marketplace list --json') printf '%s' "${FAKE_MARKETPLACES:-[]}" ;;
   'plugin install '*) if [ -n "${FAKE_READS_STDIN:-}" ]; then cat >/dev/null; fi ;;
 esac
@@ -364,6 +364,49 @@ for form in $FORMS; do
   grep -qF 'claude: plugin marketplace list --json broke' <<< "$err" ||
     fail "[$form] need_plugins hid the error of 'claude plugin marketplace list --json': got '$err'"
 done
+
+# A failed listing stops naming the claude it ran and the cause. One table, one runner: each row
+# is the stub's switch, its value and the cause the line gives. The path is the stub as the form
+# finds it: its own file in bash, and in the Node form on Windows the .cmd twin, as Windows spells it.
+stub_path() {
+  if [ "$1" = node ] && [ -n "$windows" ]; then cygpath -w "$bin/claude.cmd"; else echo "$bin/claude"; fi
+}
+# switch|value|cause
+listing_rows=(
+  'FAKE_FAILS|plugin list --json|exited with status 4'
+  'FAKE_LIST|killed|exited with status 143'
+  'FAKE_LIST|empty|printed nothing'
+  'FAKE_INSTALLED| |printed nothing'
+  'FAKE_INSTALLED|not json|printed output that is not a JSON list'
+  'FAKE_INSTALLED|{}|printed output that is not a JSON list'
+  'FAKE_INSTALLED|[null]|printed output that is not a JSON list'
+)
+for form in $FORMS; do
+  want="$(stub_path "$form")"
+  for row in "${listing_rows[@]}"; do
+    IFS='|' read -r switch value cause <<< "$row"
+    status=0
+    err="$(cd "$project" && export "$switch=$value" && PATH="$bin:$real_path" call "$form" need_plugins 2>&1 >/dev/null)" || status=$?
+    [ "$status" = 1 ] || fail "[$form] need_plugins exited $status, not 1, with $switch='$value': got '$err'"
+    grep -qF "✗ Could not list Claude Code's installed plugins: $want $cause." <<< "$err" ||
+      fail "[$form] need_plugins did not name '$want' and '$cause' with $switch='$value': got '$err'"
+    grep -qxF '  Run: claude plugin list' <<< "$err" || fail "[$form] need_plugins lost its hint with $switch='$value': got '$err'"
+    [ "$switch" != FAKE_FAILS ] || grep -qF "claude: $value broke" <<< "$err" ||
+      fail "[$form] need_plugins hid the stub's own error: got '$err'"
+  done
+done
+
+# The Node form says when claude could not start at all: a file named claude that is not executable.
+if [ -z "$windows" ]; then
+  mkdir -p "$tmp/noexec"
+  printf '#!/bin/sh\n' > "$tmp/noexec/claude"
+  chmod -x "$tmp/noexec/claude"
+  cause="$("$NODE" -e 'console.log(require("child_process").spawnSync(process.argv[1]).error.message)' "$tmp/noexec/claude")"
+  err="$(cd "$project" && PATH="$tmp/noexec:$bin:$real_path" call node need_plugins 2>&1 >/dev/null)" &&
+    fail "the Node form went on with a claude that could not be started"
+  grep -qF "✗ Could not list Claude Code's installed plugins: $tmp/noexec/claude could not be started: $cause." <<< "$err" ||
+    fail "the Node form did not say its claude could not be started: got '$err'"
+fi
 
 # Through cmd.exe, a plugin id is part of a command line (AC9). The Node form starts a claude.cmd
 # that way on Windows, so an id cmd would read is refused, naming it, before anything starts.

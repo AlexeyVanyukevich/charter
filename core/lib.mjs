@@ -23,6 +23,7 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs'
+import { constants as osConstants } from 'node:os'
 import { join, posix, win32 } from 'node:path'
 
 // ── output ───────────────────────────────────────────────────────────────────
@@ -322,6 +323,33 @@ export function needDeps() {
 export const isPlainPluginId = (id) => /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/.test(id)
 
 /**
+ * Asks claude for its plugin list: ask(), but a program that could not start keeps spawnSync's
+ * error, so the stop can say so. Returns the installed plugins, or dies naming the claude it ran
+ * and the cause.
+ */
+function listPlugins(answer) {
+  const start = startOf('claude', ['plugin', 'list', '--json'])
+  const path = findProgram('claude')
+  const stop = (cause) => die(`Could not list Claude Code's installed plugins: ${path} ${cause}.`, 'Run: claude plugin list')
+  const result = spawnStart(start, { encoding: 'utf8', ...answer })
+  if (result.error) stop(`could not be started: ${result.error.message}`)
+  // A claude a signal killed has no status; the shell says 128 plus the signal's number.
+  const status = result.status ?? 128 + (osConstants.signals[result.signal] ?? 0)
+  if (status !== 0) stop(`exited with status ${status}`)
+  const stdout = result.stdout ?? ''
+  if (stdout.trim() === '') stop('printed nothing')
+  let plugins
+  try {
+    plugins = JSON.parse(stdout)
+  } catch {
+    plugins = null
+  }
+  if (!Array.isArray(plugins) || plugins.some((p) => p === null || typeof p !== 'object'))
+    stop('printed output that is not a JSON list')
+  return plugins
+}
+
+/**
  * Installs, at project scope, each plugin `.claude/settings.json` turns on and this machine lacks
  * for this repository, registering the official marketplace first where Claude Code never ran.
  * Without Claude Code (CI) it notes the skip.
@@ -369,19 +397,13 @@ export function needPlugins() {
   const answer = { stdio: ['ignore', 'pipe', 'inherit'] }
   const quiet = { stdio: ['ignore', 'ignore', 'inherit'] }
   let missing = []
-  try {
-    const listed = ask('claude', ['plugin', 'list', '--json'], answer)
-    if (listed === null || listed.status !== 0) throw new Error('not listed')
-    const here = real('.')
-    const have = new Set(
-      JSON.parse(listed.stdout)
-        .filter((p) => p.scope === 'project' && real(p.projectPath) === here)
-        .map((p) => p.id),
-    )
-    missing = wanted.filter((id) => !have.has(id))
-  } catch {
-    die("Could not list Claude Code's installed plugins.", 'Run: claude plugin list')
-  }
+  const here = real('.')
+  const have = new Set(
+    listPlugins(answer)
+      .filter((p) => p.scope === 'project' && real(p.projectPath) === here)
+      .map((p) => p.id),
+  )
+  missing = wanted.filter((id) => !have.has(id))
   if (missing.length === 0) return
 
   step('Installing Claude Code plugins')

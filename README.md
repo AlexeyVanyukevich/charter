@@ -530,7 +530,8 @@ need_hooks
 It installs, at project scope, each plugin `.claude/settings.json` turns on and this machine
 lacks for the repository, registering the official marketplace first on a machine where Claude
 Code has never run. With nothing missing it prints nothing. Without Claude Code — CI — it notes
-the skip and returns zero.
+the skip and returns zero. A listing that fails stops it, naming the `claude` it ran and the cause:
+its exit status, no output, or output that is not a JSON list.
 
 `need_hooks` installs the commit-msg hook, above, when it is missing, an older kit's, or no
 longer executable. It installs the pre-commit hook the same way when `charter.json` names
