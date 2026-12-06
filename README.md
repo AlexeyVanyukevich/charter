@@ -745,6 +745,22 @@ new version. The fixture's lockfile stays ignored, because its `file:../..` entr
 charter's own version. Transitive packages, such as those of `jsdom` and `html-validate`, can
 still drift.
 
+### Another model behind Claude Code
+
+`./check 40` starts real `claude -p` sessions and names the model that answered each one in its
+closing lines. To learn whether another model follows the kit's rules, point Claude Code at an
+Anthropic-compatible endpoint and run the check:
+
+```bash
+ANTHROPIC_BASE_URL=<endpoint> ANTHROPIC_AUTH_TOKEN=<key> ANTHROPIC_MODEL=<model id> ./check 40
+```
+
+`ANTHROPIC_MODEL` should be the model id the endpoint reports, because the match is exact. With
+both `ANTHROPIC_BASE_URL` and `ANTHROPIC_MODEL` set, the check fails when a session answered on
+another model; with either unset it only names the model. The closing lines name the model in
+every case, and so does each `✗` line that judges a session. The rows that read a transcript
+(`checks/transcript-cases.mjs`) run even when the live session is skipped.
+
 ## Adding a module
 
 Write the check first. It is the only test this repository has, and a module that ships without
