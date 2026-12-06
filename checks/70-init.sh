@@ -18,7 +18,7 @@ cat > "$tmp/bin/claude" <<'FAKE'
 #!/usr/bin/env bash
 echo "$*" >> "$CLAUDE_LOG"
 case "$*" in
-  'plugin list --json') echo '[]' ;;
+  'plugin list --json') [ -n "${FAKE_LIST_EMPTY:-}" ] || echo '[]' ;;
   'plugin marketplace list --json') echo '[{"name":"claude-plugins-official"}]' ;;
 esac
 FAKE
@@ -43,6 +43,26 @@ old_hook='node "$CLAUDE_PROJECT_DIR/node_modules/charter/bin/charter.mjs" sync'
 ws_hook() {
   printf 'f="$CLAUDE_PROJECT_DIR/%s/node_modules/charter/bin/charter.mjs"; if [ -f "$f" ]; then node "$f" sync; else echo "charter: $f is missing, so no path rule was synced. Run npm install." >&2; exit 1; fi' "$1"
 }
+# Every init expected to succeed goes through init_ok <message> <directory> <init's arguments>….
+# It clears the stub's log first and, when init fails, prints to stderr the case's message, the
+# claude that PATH gave and the stub's calls during this init, then stops the check. INIT_PATH
+# names the PATH of an init that runs under another. Its stderr, not stdout, so that a call
+# inside $(...) still shows it; such a call adds `|| exit 1`, as the subshell's own exit ends only itself.
+init_ok() {
+  local message=$1 dir=$2
+  shift 2
+  local path="${INIT_PATH:-$PATH}"
+  : > "$CLAUDE_LOG"
+  if ! ( cd "$dir" && PATH="$path" node "$cli" init "$@" ); then
+    {
+      echo "  ✗ $message"
+      echo "    command -v claude: $( cd "$dir" && PATH="$path"; command -v claude || echo '(none)' )"
+      echo "    the stub's calls during this init:"
+      sed 's/^/      /' "$CLAUDE_LOG"
+    } >&2
+    exit 1
+  fi
+}
 # The settings file holds the one SessionStart hook given and, as JSON, the plugins given — none
 # when the third argument is left out.
 only_hook() {
@@ -57,8 +77,7 @@ only_hook() {
 # ── a first run ───────────────────────────────────────────────────────────────
 
 p="$(project fresh)"
-( cd "$p" && node "$cli" init backend typescript node vitest ) >/dev/null ||
-  fail "init backend typescript node vitest failed"
+init_ok "init backend typescript node vitest failed" "$p" backend typescript node vitest >/dev/null
 [ "$(node -p 'JSON.stringify(require(process.argv[1]))' "$p/charter.json")" = \
   '{"workspaces":{".":["backend","typescript","node","vitest"]}}' ] ||
   { echo "  ✗ charter.json is not the four modules:"; cat "$p/charter.json"; exit 1; }
@@ -79,7 +98,7 @@ grep -qx '  - "src/modules/\*\*"' "$p/.claude/rules/charter/@root/backend/http.m
 # ── a second run changes nothing ───────────────────────────────────────────────
 
 for f in charter.json CLAUDE.md .gitignore .claude/settings.json; do cp "$p/$f" "$tmp/before.${f//\//_}"; done
-( cd "$p" && node "$cli" init backend typescript node vitest ) >/dev/null || fail "a second init failed"
+init_ok "a second init failed" "$p" backend typescript node vitest >/dev/null
 for f in charter.json CLAUDE.md .gitignore .claude/settings.json; do
   cmp -s "$p/$f" "$tmp/before.${f//\//_}" || fail "a second run changed $f"
 done
@@ -90,7 +109,7 @@ mkdir -p "$p/.claude"
 printf '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":%s}]}]}}\n' \
   "$(node -p 'JSON.stringify(process.argv[1])' "$hook")" > "$p/.claude/settings.json"
 cp "$p/.claude/settings.json" "$tmp/settings.before"
-( cd "$p" && node "$cli" init typescript ) >/dev/null || fail "init with its hook already set failed"
+init_ok "init with its hook already set failed" "$p" typescript >/dev/null
 cmp -s "$p/.claude/settings.json" "$tmp/settings.before" || fail "init rewrote settings.json with nothing to add"
 
 # ── the sync hook ─────────────────────────────────────────────────────────────
@@ -98,7 +117,7 @@ cmp -s "$p/.claude/settings.json" "$tmp/settings.before" || fail "init rewrote s
 # Run as Claude Code runs it, through a shell with CLAUDE_PROJECT_DIR set: with the kit installed
 # it syncs; on a fresh clone, before npm install, it says so instead of printing Node's stack.
 p="$(project hook)"
-( cd "$p" && node "$cli" init backend ) >/dev/null || fail "init backend failed"
+init_ok "init backend failed" "$p" backend >/dev/null
 rm -rf "$p/.claude/rules/charter"
 rmdir "$p/node_modules/charter"
 link "$PWD" "$p/node_modules/charter"
@@ -116,7 +135,7 @@ p="$(project oldhook)"
 mkdir -p "$p/.claude"
 printf '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":%s}]},{"hooks":[{"type":"command","command":"echo own"}]}]}}\n' \
   "$(node -p 'JSON.stringify(process.argv[1])' "$old_hook")" > "$p/.claude/settings.json"
-( cd "$p" && node "$cli" init ) >/dev/null || fail "init over an older kit's hook failed"
+init_ok "init over an older kit's hook failed" "$p" >/dev/null
 node -e '
   const commands = require(process.argv[1]).hooks.SessionStart.flatMap((e) => e.hooks.map((h) => h.command))
   if (JSON.stringify(commands) !== JSON.stringify([process.argv[2], "echo own"])) throw new Error()
@@ -126,7 +145,7 @@ node -e '
 # ── no modules: core alone ────────────────────────────────────────────────────
 
 p="$(project bare)"
-( cd "$p" && node "$cli" init ) >/dev/null || fail "init with no modules failed"
+init_ok "init with no modules failed" "$p" >/dev/null
 [ "$(node -p 'JSON.stringify(require(process.argv[1]).workspaces)' "$p/charter.json")" = '{".":[]}' ] ||
   fail "init with no modules did not record an empty root workspace"
 grep -qx '@node_modules/charter/core/rules.md' "$p/CLAUDE.md" || fail "init with no modules did not import core"
@@ -143,7 +162,7 @@ printf '# Project' > "$p/CLAUDE.md"
 printf 'dist/' > "$p/.gitignore"
 echo '{ "workspaces": { ".": ["typescript"] }, "note": "kept" }' > "$p/charter.json"
 : > "$CLAUDE_LOG"
-( cd "$p" && node "$cli" init frontend playwright vitest ) >/dev/null || fail "init into an existing project failed"
+init_ok "init into an existing project failed" "$p" frontend playwright vitest >/dev/null
 node -e '
   const s = require(process.argv[1])
   if (s.model !== "opus") throw new Error("model was dropped")
@@ -169,12 +188,12 @@ grep -qx 'plugin install frontend-design@claude-plugins-official --scope project
 # A .gitignore already ignoring the directory, without the slash, is left alone.
 p="$(project ignored)"
 printf '.claude/rules/charter\n' > "$p/.gitignore"
-( cd "$p" && node "$cli" init ) >/dev/null || fail "init beside an existing ignore line failed"
+init_ok "init beside an existing ignore line failed" "$p" >/dev/null
 [ "$(cat "$p/.gitignore")" = '.claude/rules/charter' ] || fail "init added a second ignore line"
 
 # A module named twice is recorded once.
 p="$(project twice)"
-( cd "$p" && node "$cli" init node node ) >/dev/null || fail "init node node failed"
+init_ok "init node node failed" "$p" node node >/dev/null
 [ "$(node -p 'require(process.argv[1]).workspaces["."].join()' "$p/charter.json")" = node ] ||
   fail "a repeated module was recorded twice"
 
@@ -184,7 +203,7 @@ p="$(project twice)"
 while IFS='|' read -r modules want; do
   p="$(project "plugins-${modules// /-}")"
   # shellcheck disable=SC2086
-  ( cd "$p" && node "$cli" init $modules ) >/dev/null || fail "init $modules failed"
+  init_ok "init $modules failed" "$p" $modules >/dev/null
   got="$(node -p 'Object.keys(require(process.argv[1]).enabledPlugins ?? {}).sort().join(" ") || "-"' "$p/.claude/settings.json")"
   [ "$got" = "$want" ] || fail "init $modules enabled '$got'; expected '$want'"
 done <<'ROWS'
@@ -199,10 +218,8 @@ ROWS
 
 p="$(project split)"
 mkdir -p "$p/server" "$p/apps/web"
-( cd "$p" && node "$cli" init backend typescript node --workspace server ) >/dev/null ||
-  fail "init --workspace server failed"
-( cd "$p" && node "$cli" init typescript react playwright --workspace apps/web/ ) >/dev/null ||
-  fail "init --workspace apps/web/ failed"
+init_ok "init --workspace server failed" "$p" backend typescript node --workspace server >/dev/null
+init_ok "init --workspace apps/web/ failed" "$p" typescript react playwright --workspace apps/web/ >/dev/null
 node -e '
   const w = require(process.argv[1]).workspaces
   if (w.server.join() !== "backend,typescript,node" || w["apps/web"].join() !== "typescript,react,playwright") throw new Error()
@@ -229,7 +246,7 @@ for ws in server apps/web; do
     fail "init wrote into $ws more than its .claude/settings.json"
 done
 cp "$p/server/.claude/settings.json" "$tmp/ws-settings.before"
-( cd "$p" && node "$cli" init backend --workspace server ) >/dev/null || fail "a second init --workspace server failed"
+init_ok "a second init --workspace server failed" "$p" backend --workspace server >/dev/null
 cmp -s "$p/server/.claude/settings.json" "$tmp/ws-settings.before" || fail "a second run changed the workspace's settings"
 
 # A workspace's own settings and hooks are kept.
@@ -238,7 +255,7 @@ mkdir -p "$p/server/.claude"
 echo '{ "model": "opus", "hooks": { "SessionStart": [ { "hooks": [ { "type": "command", "command": "echo own" } ] } ],
   "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "echo pre" } ] } ] } }' \
   > "$p/server/.claude/settings.json"
-( cd "$p" && node "$cli" init backend --workspace server ) >/dev/null || fail "init into a workspace with its own settings failed"
+init_ok "init into a workspace with its own settings failed" "$p" backend --workspace server >/dev/null
 node -e '
   const s = require(process.argv[1])
   if (s.model !== "opus") throw new Error("model was dropped")
@@ -251,7 +268,7 @@ node -e '
 # A plugin a workspace turned off stays off there, as at the root.
 mkdir -p "$p/web/.claude"
 echo '{ "enabledPlugins": { "playwright@claude-plugins-official": false } }' > "$p/web/.claude/settings.json"
-( cd "$p" && node "$cli" init frontend playwright --workspace web ) >/dev/null || fail "init frontend playwright --workspace web failed"
+init_ok "init frontend playwright --workspace web failed" "$p" frontend playwright --workspace web >/dev/null
 node -e '
   const p = require(process.argv[1]).enabledPlugins
   if (p["playwright@claude-plugins-official"] !== false || p["frontend-design@claude-plugins-official"] !== true) throw new Error()
@@ -279,8 +296,7 @@ grep -q 'Run npm install' <<< "$err" || fail "without the kit, the workspace hoo
 # skill is the repository's, at the root.
 p="$(project ui)"
 mkdir -p "$p/apps/web"
-( cd "$p" && node "$cli" init frontend typescript react vitest playwright figma --workspace apps/web ) >/dev/null ||
-  fail "init frontend typescript react vitest playwright figma --workspace apps/web failed"
+init_ok "init frontend typescript react vitest playwright figma --workspace apps/web failed" "$p" frontend typescript react vitest playwright figma --workspace apps/web >/dev/null
 node -e 'if (require(process.argv[1]).enabledPlugins?.["figma@claude-plugins-official"] !== true) process.exit(1)' \
   "$p/apps/web/.claude/settings.json" || fail "init figma --workspace apps/web did not turn on figma's plugin there"
 [ -f "$p/.claude/skills/charter-mockup/SKILL.md" ] && [ ! -e "$p/apps/web/.claude/skills" ] ||
@@ -299,17 +315,17 @@ done
 # core carries the commit rule and every project loads core, so every init installs the hook.
 p="$(project hooked)"
 git -C "$p" init -q
-( cd "$p" && node "$cli" init ) >/dev/null || fail "init in a repository failed"
+init_ok "init in a repository failed" "$p" >/dev/null
 [ -f "$p/.git/hooks/commit-msg" ] || fail "init did not install the commit-msg hook"
 
 # ── the backlog: --backlog, and the question a project on GitHub is asked ─────
 
 p="$(project backlog)"
-( cd "$p" && node "$cli" init --backlog github ) >/dev/null || fail "init --backlog github failed"
+init_ok "init --backlog github failed" "$p" --backlog github >/dev/null
 [ "$(node -p 'require(process.argv[1]).backlog' "$p/charter.json")" = github ] ||
   { echo "  ✗ init --backlog github did not write the key:"; cat "$p/charter.json"; exit 1; }
 before="$(cat "$p/charter.json")"
-out="$( cd "$p" && node "$cli" init --backlog github )" || fail "a second init --backlog github failed"
+out="$(init_ok "a second init --backlog github failed" "$p" --backlog github)" || exit 1
 [ "$(cat "$p/charter.json")" = "$before" ] || fail "a second init --backlog github changed charter.json"
 grep -qF 'already keeps the backlog in GitHub issues' <<< "$out" ||
   fail "a second init --backlog github did not say the key was set: $out"
@@ -336,7 +352,8 @@ while IFS='|' read -r origin backlog args asks; do
   [ -z "$origin" ] || git -C "$p" remote add origin "$origin"
   [ -z "$backlog" ] || printf '{ "workspaces": {}, "backlog": "%s" }\n' "$backlog" > "$p/charter.json"
   # shellcheck disable=SC2086 # the row's arguments are words
-  out="$( cd "$p" && node "$cli" init $args )" || fail "init $args failed with origin '$origin'"
+  # shellcheck disable=SC2086
+  out="$(init_ok "init $args failed with origin '$origin'" "$p" $args)" || exit 1
   asked="$(grep -c '^? This repository is on GitHub' <<< "$out" || true)"
   if [ "$asks" = asks ]; then
     [ "$asked" = 1 ] && grep -qF "npx --no charter init $args --backlog github" <<< "$out" &&
@@ -409,6 +426,16 @@ err="$( (cd "$p/server" && node "$cli" init node) 2>&1 >/dev/null )" && fail "in
 grep -q 'repository root' <<< "$err" || fail "refusing a subdirectory, init did not point to the root: got '$err'"
 [ "$(cd "$p" && find . | sort)" = "$before" ] || fail "init wrote files while refusing a subdirectory"
 
+# A claude whose list comes back empty stops init, naming the claude it ran. The stub's path is
+# the one the Node form finds: on Windows its .cmd twin, spelt as Windows spells it.
+p="$(project emptylist)"
+if [ "$(node -p process.platform)" = win32 ]; then stub="$(cygpath -w "$tmp/bin/claude.cmd")"; else stub="$tmp/bin/claude"; fi
+status=0
+err="$( (cd "$p" && FAKE_LIST_EMPTY=1 node "$cli" init frontend) 2>&1 >/dev/null )" || status=$?
+[ "$status" != 0 ] || fail "init went on with a claude that printed nothing for its plugin list"
+grep -qF "Could not list Claude Code's installed plugins: $stub printed nothing." <<< "$err" ||
+  fail "init did not name the claude that printed nothing: got '$err'"
+
 # Without bash, init still runs need_plugins and need_hooks, from the kit's Node form, and ends 0
 # with the hook installed. PATH holds node and git and no bash: on Windows Node's own folder and
 # Git for Windows' mingw64/bin, which has git and no bash; elsewhere a folder of links to them.
@@ -426,8 +453,7 @@ fi
 for dir in ${nobash_path//:/ }; do
   { [ -e "$dir/bash" ] || [ -e "$dir/bash.exe" ]; } && fail "the no-bash PATH holds bash, in $dir"
 done
-err="$( (cd "$p" && PATH="$nobash_path" node "$cli" init typescript) 2>&1 >/dev/null )" ||
-  fail "init without bash failed: $err"
+INIT_PATH="$nobash_path" init_ok "init without bash failed" "$p" typescript >/dev/null
 grep -qx '# charter commit-msg' "$p/.git/hooks/commit-msg" || fail "init without bash did not install the commit-msg hook"
 
 # ── reachable from a consumer ─────────────────────────────────────────────────
@@ -448,9 +474,9 @@ link "$PWD" "$p/node_modules/charter"
 link "$PWD/tests/fixture/node_modules/prettier" "$p/node_modules/prettier"
 echo '{ "prettier": "charter/stacks/typescript/prettier" }' > "$p/package.json"
 prettier_check() { (cd "$p" && node node_modules/prettier/bin/prettier.cjs --check charter.json .claude/settings.json); }
-( cd "$p" && node "$cli" init frontend typescript playwright ) >/dev/null || fail "init with Prettier installed failed"
+init_ok "init with Prettier installed failed" "$p" frontend typescript playwright >/dev/null
 prettier_check >/dev/null 2>&1 || { echo "  ✗ a first init wrote JSON the project's Prettier rejects:"; prettier_check; exit 1; }
-( cd "$p" && node "$cli" init html react ) >/dev/null || fail "init adding modules with Prettier installed failed"
+init_ok "init adding modules with Prettier installed failed" "$p" html react >/dev/null
 prettier_check >/dev/null 2>&1 || { echo "  ✗ an init adding modules wrote JSON the project's Prettier rejects:"; prettier_check; exit 1; }
 grep -qF '".": ["frontend", "typescript", "playwright", "html", "react"]' "$p/charter.json" ||
   { echo "  ✗ the modules were not joined on one line:"; cat "$p/charter.json"; exit 1; }
