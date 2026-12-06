@@ -1,5 +1,5 @@
 {
   "workspaces": { ".": [] },
-  "release": { "verify": "./check", "files": ["README.md"] },
+  "release": { "verify": "CHARTER_SESSION_CHECK=1 ./check", "files": ["README.md"] },
   "backlog": "github"
 }
