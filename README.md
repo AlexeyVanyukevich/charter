@@ -745,14 +745,19 @@ new version. The fixture's lockfile stays ignored, because its `file:../..` entr
 charter's own version. Transitive packages, such as those of `jsdom` and `html-validate`, can
 still drift.
 
+The live session of `./check 40` runs only with `CHARTER_SESSION_CHECK=1`. It starts 13 real
+`claude -p` sessions on the maintainer's account and default model, so a plain `./check` skips it
+and prints a skip line. `charter release` runs it, through `release.verify`. With the variable set
+and no `claude` CLI on the PATH, the check fails.
+
 ### Another model behind Claude Code
 
-`./check 40` starts real `claude -p` sessions and names the model that answered each one in its
+With `CHARTER_SESSION_CHECK=1`, `./check 40` starts real `claude -p` sessions and names the model that answered each one in its
 closing lines. To learn whether another model follows the kit's rules, point Claude Code at an
 Anthropic-compatible endpoint and run the check:
 
 ```bash
-ANTHROPIC_BASE_URL=<endpoint> ANTHROPIC_AUTH_TOKEN=<key> ANTHROPIC_MODEL=<model id> ./check 40
+CHARTER_SESSION_CHECK=1 ANTHROPIC_BASE_URL=<endpoint> ANTHROPIC_AUTH_TOKEN=<key> ANTHROPIC_MODEL=<model id> ./check 40
 ```
 
 `ANTHROPIC_MODEL` should be the model id the endpoint reports, because the match is exact. With
@@ -790,7 +795,7 @@ and at most 100 lines. It costs no rule budget, since it loads only by task. `sy
 
 The kit is released as "Cutting a release" says, with `node bin/charter.mjs release` where a
 consumer writes `npx --no charter release`, or with `/charter-release`. Its `charter.json` sets
-`release.verify` to `./check` and lists `README.md`, so the release commit changes the version in
+`release.verify` to `CHARTER_SESSION_CHECK=1 ./check` and lists `README.md`, so the release commit changes the version in
 two places and nothing else: `"version"` in `package.json`, and the `^X.Y.Z` range under Install,
 above. The git form names no version; whoever copies it picks the newest tag.
 
