@@ -12,9 +12,10 @@ its spec is approved and before any of its code is written.
 Layout, hierarchy, copy and visual states, for every screen the slice changes, in each state
 the spec names: empty, loading, error, success, and one long and one short value.
 
-Not behaviour. Focus order, accessible names and announcements belong in the spec's
-accessibility section, and a frame cannot show them. A mockup approved without that section
-is only half approved.
+Not behaviour. The spec of a slice that changes a user interface has an accessibility section
+that states focus order, each control's accessible name, heading structure, every state and how
+it is announced, and what an error does. A frame cannot show them, and a mockup approved without
+that section is only half approved.
 
 ## How it is drawn
 
