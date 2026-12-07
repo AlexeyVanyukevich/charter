@@ -234,7 +234,7 @@ Rules load in three tiers:
   `charter-release`, under "Cutting a release" below. `frontend` ships `charter-mockup`: a
   slice that changes what a user sees is mocked up in the project's design tool, from its
   component kit, and approved in the slice's spec — a link and a PNG of each screen — before
-  its code is written.
+  its code is written. The skill also states what a UI slice's spec says about accessibility.
 
 `charter sync` takes no arguments. Its root is the nearest directory holding `charter.json`,
 looking upwards from `CLAUDE_PROJECT_DIR`, which a hook sets, or else from the working directory.
@@ -262,7 +262,7 @@ session has no skill.
 | Module | Rule | `paths:` | Covers |
 | ------ | ---- | -------- | ------ |
 | `core` | `commits.md` | always | Conventional Commits, the subject line as the whole message, rebase-only merges, release commits |
-| `core` | `documentation.md` | always | `architecture.md` is authoritative; specs and plans are dated records; a UI slice's spec states its accessibility |
+| `core` | `documentation.md` | always | `architecture.md` is authoritative; specs and plans are dated records |
 | `core` | `writing.md` | always | Refer to projects by role; name something only when the name is load-bearing |
 | `core` | `review.md` | always | A session ends by showing everything it changed, and what it decided alone |
 | `core` | `backlog/file.md` | always, unless `charter.json` chooses `"github"` | Findings left unfixed go in `docs/backlog.md`, one entry each, deleted by the fix |
@@ -277,7 +277,7 @@ session has no skill.
 | `node` | `typescript.md` | `**/*.{ts,mts,cts}`, `**/tsconfig*.json` | NodeNext's `.js` imports, the `typebox` package, the one accepted `any` |
 | `react` | `typescript.md` | `**/*.{ts,tsx}` | Bundler resolution: no extension on relative imports |
 | `react` | `widgets.md` | `**/*.tsx` | React Aria — its hooks in a component kit; `jsx-a11y` findings are fixed, not silenced; a scrolling region is a labelled `<section tabIndex={0}>` |
-| `playwright` | `journeys.md` | `tests/ui/**` | `page.getByRole` and `@axe-core/playwright`'s `AxeBuilder` |
+| `playwright` | `journeys.md` | `tests/ui/**` | `@axe-core/playwright`'s `AxeBuilder` |
 
 The `frontend` domain repeats nothing an element-level linter catches, so it holds only beside a
 stack that brings one: `react`'s lint config turns on `jsx-a11y` for JSX, and `html` checks
