@@ -4,8 +4,7 @@ paths:
 ---
 # Browser journeys in Playwright
 
-Find by role with `page.getByRole('button', { name: 'Save' })`, and scan with
-`@axe-core/playwright`:
+Scan every page state with `@axe-core/playwright`:
 
     const { violations } = await new AxeBuilder({ page }).withTags(WCAG_TAGS).analyze()
     expect(violations).toEqual([])
