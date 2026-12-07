@@ -64,6 +64,7 @@ ROWS
 #   gitignore          .gitignore lists the path, which is added with -f
 #   editorconfig       .editorconfig asks for tabs
 #   delete             the file was committed and its deletion is what is staged
+#   rename             <path>.orig, a path Prettier skips, was committed and is staged as a rename to <path>
 #   symlink            the path is a symbolic link, staged as one
 #   big                a megabyte of formatted comments
 IFS= read -r -d '' cases <<'ROWS' || true
@@ -83,6 +84,7 @@ refuse|a.ts|bad_ts|workgood
 pass|a.ts|good_ts|workbad
 pass|tabs.ts|tabs|editorconfig
 pass|big.ts|good_ts|big
+refuse|renamed.ts|bad_ts|rename
 pass|-|-|
 ROWS
 cases="${cases%$'\n'}"
@@ -105,6 +107,13 @@ stage_case() {
       git -C "$repo" add -- "$path"
       git -C "$repo" commit -q -m 'fix: x'
       git -C "$repo" rm -q -- "$path" ;;
+    rename)
+      blob_of "$key" > "$repo/$path.orig"
+      git -C "$repo" add -- "$path.orig"
+      git -C "$repo" commit -q -m 'fix: x'
+      git -C "$repo" mv -- "$path.orig" "$path"
+      git -C "$repo" diff --cached --raw | grep -q '^:[0-9]* [0-9]* [0-9a-f]* [0-9a-f]* R' ||
+        fail "the staged change of $path is not a rename" ;;
     symlink)
       echo target > "$repo/target.txt"
       ln -s target.txt "$repo/$path"
