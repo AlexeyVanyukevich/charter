@@ -280,7 +280,8 @@ for form in $FORMS; do
   out="$(cd "$repo" && call "$form" need_hooks)" || fail "[$form] need_hooks failed removing the wrapper"
   [ -e "$repo/.git/hooks/pre-commit" ] && fail "[$form] need_hooks left the wrapper once no workspace names typescript"
   [ "$(wc -l <<< "$out" | tr -d ' ')" = 1 ] || fail "[$form] removing the wrapper did not print one line: '$out'"
-  grep -q 'pre-commit' <<< "$out" || fail "[$form] the removal line does not name the hook: '$out'"
+  [ "$out" = '  Removed .git/hooks/pre-commit: no workspace in charter.json names typescript.' ] ||
+    fail "[$form] the removal line does not name the hook as .git/hooks/pre-commit: '$out'"
   [ -x "$repo/.git/hooks/commit-msg" ] || fail "[$form] removing pre-commit took commit-msg with it"
 
   # A project's own pre-commit hook is never touched; with typescript named it is told how to
@@ -290,6 +291,8 @@ for form in $FORMS; do
   cp "$repo/.git/hooks/pre-commit" "$tmp/hook.before"
   out="$(cd "$repo" && call "$form" need_hooks)" || fail "[$form] need_hooks failed beside a foreign pre-commit"
   cmp -s "$repo/.git/hooks/pre-commit" "$tmp/hook.before" || fail "[$form] need_hooks replaced a foreign pre-commit hook"
+  grep -qxF "  .git/hooks/pre-commit is this project's own, so charter's is not installed." <<< "$out" ||
+    fail "[$form] need_hooks did not name the foreign pre-commit as .git/hooks/pre-commit: '$out'"
   grep -qF 'node_modules/charter/core/hooks/pre-commit' <<< "$out" ||
     fail "[$form] need_hooks did not say how to call the kit's pre-commit: '$out'"
   printf '%s\n' "$no_ts_json" > "$repo/charter.json"

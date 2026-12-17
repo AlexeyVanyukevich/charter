@@ -460,7 +460,9 @@ exec bash "$f" "$@"
  * ours to rewrite or remove, and a hook without it is the project's own and is never touched.
  */
 function installHook(dir, name, wanted, wrapper, marker, how) {
-  const hook = join(dir, name)
+  // Joined as lib.sh joins it, not with join, which turns git's forward slashes into backslashes
+  // on Windows and so changes the path the notes print. Node takes either.
+  const hook = `${dir}/${name}`
   let present = false
   try {
     lstatSync(hook)
