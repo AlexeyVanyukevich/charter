@@ -94,12 +94,12 @@ repository's git config, git sends it ahead of any credential helper, and GitHub
 
 **On Windows the kit's shell parts need Git Bash,** which Git for Windows installs: `lib.sh` and
 a bash `./run` frame that sources it, and the session-start hook `init` writes, a POSIX shell
-line. `init` itself does not, and neither does a Node `./run` built on `lib.mjs`, below. An agent
-that finds no bash runs the hook through another shell, which cannot parse it, so the session
-starts without its path rules. The only sign is a hook error shown to the person — from PowerShell,
-`At line:1 char:65` — and the model sees nothing. Install Git for Windows, or, where it is
-installed somewhere the agent does not look, point the agent at its `bash.exe` — in Claude Code,
-with `CLAUDE_CODE_GIT_BASH_PATH`. Then start a new session.
+line. `init` and `charter release` do not, and neither does a Node `./run` built on `lib.mjs`,
+below. An agent that finds no bash runs the hook through another shell, which cannot parse it,
+so the session starts without its path rules. The only sign is a hook error shown to the person —
+from PowerShell, `At line:1 char:65` — and the model sees nothing. Install Git for Windows, or,
+where it is installed somewhere the agent does not look, point the agent at its `bash.exe` — in
+Claude Code, with `CLAUDE_CODE_GIT_BASH_PATH`. Then start a new session.
 
 ## Modules
 
@@ -719,10 +719,14 @@ scripts off, and the files `charter.json` lists:
 }
 ```
 
-Both keys are optional. `verify` runs through bash at the root, its output on stderr. A tracked
-file outside `files` that still holds the old version is listed after the cut, not changed: a
-search for a version also finds text that only mentions it. Specs, plans and `docs/backlog.md`
-are dated records and are left out of that list.
+Both keys are optional. `verify` runs through bash at the root, its output on stderr. On Windows
+that is Git's own bash, `bin/bash.exe` three levels above `git --exec-path`, from PowerShell as
+from Git Bash: System32 comes early on a Windows `PATH`, and where WSL is installed the
+`bash.exe` there is WSL's, which runs the checks at `/mnt/c` without the project's `node`. Where
+Git has no such file the gate fails, naming the path it looked at. A tracked file outside `files`
+that still holds the old version is listed after the cut, not changed: a search for a version
+also finds text that only mentions it. Specs, plans and `docs/backlog.md` are dated records and
+are left out of that list.
 
 **A copy of the version is the full `X.Y.Z`.** A document that carries only major.minor, such as
 "Version 1.2 holds …", is never bumped: it writes the full version and is listed in `files`.
