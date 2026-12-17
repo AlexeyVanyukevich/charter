@@ -1,6 +1,6 @@
 # charter — type declarations for the Node core
 
-Status: **proposed**, 2026-12-17. Task: CHR-28 on the board.
+Status: **approved**, 2026-12-17. Task: CHR-28 on the board.
 
 > **This is a decision record, not a description of the system.**
 >
@@ -62,8 +62,10 @@ from the code without `./check` failing.
     time without a build.
   - `checks/60-readme.sh` reads each `exports` value as a string.
   - On a Windows checkout with `core.autocrlf=true`, the core is checked out with CRLF ends.
-- Related tasks: CHR-30 (`needDeps`) and CHR-15 (`installHook`) change `core/lib.mjs` at the
-  same time. Neither is expected to change an export's signature.
+- Related tasks: CHR-15 changed one line inside `installHook` and is merged; it changes no
+  export. CHR-30 (`needDeps`, not yet built) adds an exported function to `core/lib.mjs`, which
+  the README does not offer to projects: whichever of the two lands second gives it JSDoc, a
+  declaration and a place among the exports the README calls the kit's own.
 
 ## Decisions
 
@@ -175,8 +177,10 @@ that drifts from Node's, the fault this task removes from the consumer.
    that imports `charter/core/lib` gets each export's type, with no declaration of its own and no
    setting beyond the stack's.
 2. R2 – `core/lib.mjs` carries its types as JSDoc and type-checks as JavaScript under the `node`
-   stack's tsconfig. No type in it is `any`. It still runs on Node 24 with no loader, imports only
-   Node's own modules, and does what it did: no function's behaviour changes.
+   stack's tsconfig. No `any` is written in its JSDoc, which a search in the check proves, and
+   each `JSON.parse` result, which TypeScript types as `any` without complaint, is cast to the
+   shape the code reads. It still runs on Node 24 with no loader, imports only Node's own
+   modules, and does what it did: no function's behaviour changes.
 3. R3 – `core/lib.d.mts` is the declaration TypeScript generates from `core/lib.mjs`, committed.
    The kit still declares no dependency and no install, prepare or pack script.
 4. R4 – `./check` fails when the code does not type-check, when the committed declaration differs
@@ -185,7 +189,8 @@ that drifts from Node's, the fault this task removes from the consumer.
 5. R5 – The README says the core is typed, how a TypeScript `./run` imports it, and that the
    consumer needs `@types/node`. It names `findProgram` among the supported functions, and says
    the module's other exports and the `where` parameter are the kit's own and may change.
-   The release that carries this is a minor one.
+   For the owner's later release, not for the README: the release that carries this is a minor
+   one.
 
 ## Acceptance criteria
 
@@ -220,6 +225,5 @@ that drifts from Node's, the fault this task removes from the consumer.
   by a contributor and committed, with the fixture's pinned TypeScript.
 - Tests come before the code: the fixture's consumer, and the check that fails on the core as it
   is (TS7016, the 55 errors), are written first.
-- CHR-30 and CHR-15 edit `core/lib.mjs` at the same time. The JSDoc touches the functions they
-  change, so this branch rebases onto whichever lands first, and the declaration is regenerated
-  after each rebase.
+- CHR-30 edits `core/lib.mjs` at the same time. This branch rebases onto `main` whenever
+  `core/lib.mjs` moves there, and the declaration is regenerated after each rebase.
