@@ -767,6 +767,17 @@ new version. The fixture's lockfile stays ignored, because its `file:../..` entr
 charter's own version. Transitive packages, such as those of `jsdom` and `html-validate`, can
 still drift.
 
+The fixture's install links this checkout's own `bin/charter.mjs`, and npm rewrites a linked bin
+whose hashbang line ends in CRLF. `.gitattributes` checks the bin out with LF ends on every
+platform, so a check run leaves it unmodified, and `./check 10` fails if the install changed a
+bin. A checkout made before `.gitattributes` takes the LF bin when it updates past the commit
+that added it, which also changed the bin. Git refuses that update while the bin has any local
+change, the line-end-only one an install left included: stash it first (`git stash`, update,
+`git stash pop`), or, when `git diff --ignore-space-at-eol bin/charter.mjs` shows nothing,
+restore it with `git checkout -- bin/charter.mjs`. A copy git never rewrote, such as one moved
+past the commit with `git reset`, keeps CRLF; `./check 10` fails on it and prints how to convert
+it.
+
 The live session of `./check 40` runs only with `CHARTER_SESSION_CHECK=1`. It starts 13 real
 `claude -p` sessions on the maintainer's account and default model, so a plain `./check` skips it
 and prints a skip line. `charter release` runs it, through `release.verify`. With the variable set

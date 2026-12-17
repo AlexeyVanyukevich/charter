@@ -94,9 +94,28 @@ done < <(node -e '
 ' "$fixture/package.json")
 [ "$pin_failed" = 0 ] || exit 1
 
+# The install links this checkout's own bins, and npm rewrites a bin whose hashbang line ends in
+# CRLF, as a Windows checkout's does without .gitattributes: every check run would leave a file
+# modified. Each bin is compared before and after, so an edit in progress does not fail it.
+bins="$(node -p 'Object.values(require("./package.json").bin).join("\n")')"
+before="$(while read -r bin; do cksum "$bin"; done <<< "$bins")"
+
 # A consumer must be able to resolve the package by name. This is what every later module
 # rides on, so it is checked once here rather than in each of them.
 ( cd "$fixture" && npm install --silent --no-audit --no-fund )
+
+# An update past .gitattributes rewrites the bin with LF; git refuses it while the bin has a
+# local change, so that is stashed or restored first. A copy git never rewrote, such as one moved
+# past it with `git reset`, keeps CRLF. Converted in place, it keeps any edit; git reads it afresh
+# only once its index entry is replaced, or `git status` goes on showing it modified.
+after="$(while read -r bin; do cksum "$bin"; done <<< "$bins")"
+[ "$after" = "$before" ] || {
+  echo "  ✗ installing the kit rewrote a bin's line ends; give it LF in .gitattributes. A copy"
+  echo "    checked out before that converts, keeping any edit, with:"
+  echo "    sed -i 's/\r\$//' <bin> && git rm -q --cached <bin> && git reset -q -- <bin>"
+  diff <(echo "$before") <(echo "$after") | sed 's/^/    /'
+  exit 1
+}
 resolved="$( cd "$fixture" && node -e '
   console.log(require.resolve("charter/package.json"))
 ')"

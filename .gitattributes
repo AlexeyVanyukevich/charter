@@ -1,0 +1,3 @@
+# npm rewrites a linked bin whose hashbang line ends in CRLF, so a Windows checkout's bin would
+# show as modified after every install. A bin is checked out with LF everywhere.
+/bin/charter.mjs text eol=lf

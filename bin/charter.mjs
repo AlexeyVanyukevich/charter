@@ -14,6 +14,9 @@
 //
 // init adds what is missing and changes nothing that is set. Spec:
 // docs/superpowers/specs/2026-10-13-foundation-design.md.
+//
+// .gitattributes keeps this file at LF: npm rewrites a linked bin's CRLF hashbang line, which
+// left a Windows checkout's copy modified after every install.
 
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
