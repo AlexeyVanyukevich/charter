@@ -1,0 +1,5 @@
+{
+  "extends": "charter/stacks/node/tsconfig",
+  "compilerOptions": { "noEmit": true, "skipLibCheck": false },
+  "include": ["src/core-types.mts"]
+}
