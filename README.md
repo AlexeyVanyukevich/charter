@@ -535,8 +535,8 @@ only on the first run.
 **Under `set -e` a bare `need_env` therefore ends the script on exactly that run** — call it as
 `need_env || note "…"`.
 
-`need_plugins` reads the settings with `node`, so it comes after `need_node`; beside
-`need_deps` is the natural place, with `need_hooks` after it:
+`need_deps` and `need_plugins` both run `node`, so they come after `need_node`, with
+`need_hooks` after them:
 
 ```bash
 need_node
@@ -544,6 +544,23 @@ need_deps
 need_plugins
 need_hooks
 ```
+
+`need_deps` installs when `node_modules` no longer matches `package-lock.json`, so the first
+`./run` after a pull that adds a dependency or a workspace installs it rather than failing on a
+missing package. It compares the lockfile with npm's own record of its last install,
+`node_modules/.package-lock.json`: the same paths, each with the same `version`, `resolved` and
+`link`. The lockfile's root entry, and an optional package npm skipped as built for another
+platform, are not differences; nor is any other field of an entry. A missing `node_modules`, or
+one npm did not install, reads as an empty record. Without a lockfile it installs only when
+`node_modules` is missing, and another package manager's lockfile counts as none. The install
+is `npm install`. Over an existing `node_modules` it prints, under its step line, the first
+difference and how many there are, as
+`node_modules does not match package-lock.json: node_modules/x is not installed (2 differences)`
+— or `is installed at a different version or source`, or `is installed and is not in
+package-lock.json`; `node_modules/.package-lock.json is missing`; or, for a file that is not
+JSON (conflict markers), that it `could not be read`. In the bash form the judgement is
+`lib.mjs`'s, asked through `node`; a `node` that cannot run stops it, naming its status. A
+`node_modules` that matches prints nothing.
 
 It installs, at project scope, each plugin `.claude/settings.json` turns on and this machine
 lacks for the repository, registering the official marketplace first on a machine where Claude
