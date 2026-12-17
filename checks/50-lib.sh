@@ -39,7 +39,7 @@ out="$(cd "$tmp/importer" && "$NODE" --input-type=module -e '
   const lib = await import("charter/core/lib")
   if (process.cwd() !== before) process.exit(3)
   for (const fn of ["step", "ok", "note", "die", "loadEnvFile", "needDocker", "needNode", "needDeps",
-    "needPlugins", "needHooks", "needEnv", "withGithubToken", "startOf", "npmScript", "run", "ask"])
+    "depsVerdict", "needPlugins", "needHooks", "needEnv", "withGithubToken", "startOf", "npmScript", "run", "ask"])
     if (typeof lib[fn] !== "function") { console.error("no " + fn); process.exit(4) }
   for (const c of ["BOLD", "DIM", "RED", "GREEN", "YELLOW", "OFF"])
     if (typeof lib[c] !== "string") { console.error("no " + c); process.exit(4) }
@@ -220,6 +220,36 @@ done
 grep -q 'npm install failed with status 7' "$tmp/err.node" ||
   fail "the Node form's failed install did not name the command and its status: got '$(cat "$tmp/err.node")'"
 grep -q ' at ' "$tmp/err.node" && fail "the Node form's failed install printed a stack trace"
+
+# Whether to install is judged by package-lock.json against npm's record of its last install,
+# node_modules/.package-lock.json. The rows are in deps-cases.mjs, which checks depsVerdict on
+# each, then writes each as a project with the exact stdout need_deps must print there. `runs`
+# keeps its status in this shell, so the directory changes here, not in a subshell.
+deps="$tmp/deps"
+"$NODE" checks/deps-cases.mjs "$deps" || fail "depsVerdict did not give every row's verdict"
+for row in "$deps"/*/; do
+  row="${row%/}"
+  name="$(cat "$row.name")"
+  cd "$row"
+  for form in $FORMS; do
+    PATH="$bin:$real_path" GITHUB_TOKEN= runs "$form" need_deps
+    [ "$status" = 0 ] || fail "[$form] need_deps, $name: exited $status: $(cat "$tmp/err.$form")"
+    cmp -s "$tmp/out.$form" "$row.expected" ||
+      fail "[$form] need_deps, $name: printed '$(cat "$tmp/out.$form")', wanted '$(cat "$row.expected")'"
+  done
+  cd "$kit"
+  same "need_deps, $name"
+done
+
+# The bash form asks node for the verdict. A node that cannot run is a stop that says so, not a
+# silent end under set -e, nor an install on a guess.
+cd "$deps/01"
+PATH="$bin" CALL_AFTER=1 runs bash need_deps
+cd "$kit"
+[ "$status" = 1 ] || fail "[bash] need_deps with no node exited $status, not 1"
+grep -q 'node exited with status' "$tmp/err.bash" ||
+  fail "[bash] need_deps with no node did not name node: got '$(cat "$tmp/err.bash")'"
+grep -q after "$tmp/out.bash" && fail "[bash] the script went on after need_deps could not run node"
 
 # ── need_node ─────────────────────────────────────────────────────────────────
 
@@ -438,5 +468,6 @@ fi
 
 echo "  ✓ both forms load inertly, print the same lines, keep env precedence on LF and CRLF files,"
 echo "    report a new .env, hand a token only where one is asked for, stop on a failed install,"
+echo "    install when node_modules does not match package-lock.json, saying why, in one text,"
 echo "    check node and docker, and install only missing plugins, showing Claude Code's errors;"
 echo "    the Node form refuses an odd plugin id before cmd.exe sees it"

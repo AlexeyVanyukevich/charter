@@ -302,13 +302,75 @@ export function withGithubToken(name, args = []) {
   stopOnFailure(name, args, run(name, args, { env: { ...process.env, GITHUB_TOKEN: token } }))
 }
 
+/** A lockfile's `packages`, by path, or null when the text is not JSON or holds no such object. */
+function packagesOf(text) {
+  try {
+    const packages = JSON.parse(text).packages
+    return packages !== null && typeof packages === 'object' && !Array.isArray(packages) ? packages : null
+  } catch {
+    return null
+  }
+}
+
+// What decides which package sits at a path. The rest of an entry describes the package, and
+// differs with the npm that wrote it.
+const INSTALLED = ['version', 'resolved', 'link']
+
 /**
- * Installs the dependencies when `node_modules` is missing. A project whose `.npmrc` reads
- * `${GITHUB_TOKEN}` installs with a token; one that does not never needs the GitHub CLI.
+ * Whether node_modules needs `npm install`, from what is on disk: the text of `package-lock.json`
+ * and of npm's record of its last install, `node_modules/.package-lock.json`, each null when
+ * absent, and whether `node_modules` exists. Null when it does not; else `{ note }`, the line
+ * saying why, or null where a first install needs none. Without a lockfile, only a missing
+ * `node_modules` installs. Spec: docs/superpowers/specs/2026-12-17-stale-dependencies-design.md.
+ */
+export function depsVerdict(lock, record, modules) {
+  if (lock === null) return modules ? null : { note: null }
+  const wanted = packagesOf(lock)
+  if (wanted === null) return { note: 'package-lock.json could not be read' }
+  let have = {}
+  if (modules && record !== null) {
+    have = packagesOf(record)
+    if (have === null) return { note: 'node_modules/.package-lock.json could not be read' }
+  }
+  // The lockfile's paths in its order, then the record's own; one difference per path. The root
+  // is never installed, and npm skips an optional package built for another platform.
+  const differences = []
+  for (const [path, entry] of Object.entries(wanted)) {
+    if (path === '') continue
+    if (!Object.hasOwn(have, path)) {
+      if (entry?.optional !== true) differences.push(`${path} is not installed`)
+    } else if (INSTALLED.some((field) => entry?.[field] !== have[path]?.[field])) {
+      differences.push(`${path} is installed at a different version or source`)
+    }
+  }
+  for (const path of Object.keys(have))
+    if (path !== '' && !Object.hasOwn(wanted, path)) differences.push(`${path} is installed and is not in package-lock.json`)
+  if (differences.length === 0) return null
+  if (!modules) return { note: null }
+  if (record === null) return { note: 'node_modules/.package-lock.json is missing' }
+  const count = differences.length === 1 ? '1 difference' : `${differences.length} differences`
+  return { note: `node_modules does not match package-lock.json: ${differences[0]} (${count})` }
+}
+
+/** A file's text, or null when it cannot be read. */
+function textOf(file) {
+  try {
+    return readFileSync(file, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Installs the dependencies when `node_modules` does not match `package-lock.json`, as
+ * depsVerdict judges, saying why. A project whose `.npmrc` reads `${GITHUB_TOKEN}` installs with
+ * a token; one that does not never needs the GitHub CLI.
  */
 export function needDeps() {
-  if (existsSync('node_modules')) return
+  const verdict = depsVerdict(textOf('package-lock.json'), textOf('node_modules/.package-lock.json'), existsSync('node_modules'))
+  if (verdict === null) return
   step('Installing dependencies')
+  if (verdict.note !== null) note(verdict.note)
   let npmrc = ''
   try {
     npmrc = readFileSync('.npmrc', 'utf8')
