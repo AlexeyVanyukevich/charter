@@ -1,6 +1,6 @@
 # charter — installing when node_modules no longer matches the lockfile
 
-Status: **proposed**, 2026-12-17. Task: CHR-30 on the board.
+Status: **approved**, 2026-12-17. Task: CHR-30 on the board.
 
 > **This is a decision record, not a description of the system.**
 >
@@ -51,9 +51,12 @@ before it starts anything, in both forms of the core, and says why it is install
     `node_modules` at all.
 - Each consuming project installs the kit over git, so its lockfile's entry for the kit names a
   commit in `resolved` beside `version`.
-- Related tasks: CHR-15 changes `installHook` in `core/lib.mjs`, and CHR-28 may declare types for
-  `core/lib.mjs`'s exports. Neither touches `needDeps`; a new export here needs a declaration
-  from whichever lands second.
+- Related tasks: CHR-28 declares types for `core/lib.mjs`'s exports and does not touch
+  `needDeps`; a new export here needs a declaration from whichever of the two lands second.
+- From the spec's review, 2026-12-17, approved with a note of three points, all taken below:
+  the note's text for each kind of difference and what is counted (D5); which note an
+  unreadable file prints, with or without `node_modules` (D6); and how the bash form reaches
+  `lib.mjs` on Windows, and what it does when that fails (D7).
 
 ## Decisions
 
@@ -124,11 +127,23 @@ two forms, for no consumer), and **refusing to run** (breaks a project that work
 
 ### D5. One line says why
 
-An install of a `node_modules` that exists prints today's step line, then one note: the first
-difference in lockfile order, named by its path in `package-lock.json`, and how many there are in
-all — for the board project's pull, that `node_modules/@board/platform` is not installed, one of
-two differences. A first install, with no `node_modules`, prints only the step, as today. A
-current tree prints nothing, as today.
+An install of a `node_modules` that exists prints today's step line, then one note naming the
+first difference and how many there are in all. A first install, with no `node_modules`, prints
+only the step, as today. A current tree prints nothing, as today.
+
+- **Order:** the lockfile's paths in the lockfile's order, then the paths only the record holds,
+  in the record's order.
+- **Counting:** one difference per path. A path whose version and source both changed is one.
+- **The text,** by the kind of the first difference, `<path>` as `package-lock.json` keys it and
+  `<n> differences` reading `1 difference` for one:
+  - not in the record: `node_modules does not match package-lock.json: <path> is not installed (<n> differences)`
+  - in both, `version`, `resolved` or `link` differing: `node_modules does not match package-lock.json: <path> is installed at a different version or source (<n> differences)`
+  - only in the record: `node_modules does not match package-lock.json: <path> is installed and is not in package-lock.json (<n> differences)`
+- **`node_modules` with no record:** `node_modules/.package-lock.json is missing`. Every path
+  would otherwise read as not installed, which says nothing true about the tree.
+
+For the board project's pull the note reads `node_modules does not match package-lock.json:
+node_modules/@board/platform is not installed (2 differences)`.
 
 A `./run` that used to start at once and now spends seconds in npm owes the reader its reason,
 and the path is what they would search for in the lockfile.
@@ -139,8 +154,15 @@ all printed before npm's own output), and **no reason** (an install nobody asked
 ### D6. An unreadable file is a difference
 
 A `package-lock.json` that is not valid JSON — git's conflict markers after a pull that did not
-merge cleanly — or a record that is not, reads as a difference, the note says which file, and
-npm installs. npm resolves conflict markers in a lockfile itself.
+merge cleanly — or a record that is not, reads as a difference, and npm installs. npm resolves
+conflict markers in a lockfile itself. A file that parses but holds no `packages` object (a
+lockfile npm 6 wrote) is unreadable too.
+
+Its note replaces D5's and names the file: `package-lock.json could not be read`, or
+`node_modules/.package-lock.json could not be read`. When both are unreadable, the lockfile's
+is the one printed. The lockfile's note prints with or without `node_modules`: a first install
+over a broken lockfile is worth a line, since npm rewrites a file the developer may be in the
+middle of merging.
 
 Rejected: **stopping with `die`**, which would have the developer do by hand what the install
 does.
@@ -152,6 +174,21 @@ The comparison is written once, as a function of the two files' contents, in `co
 same answer and the same note, then installs its own way, as today: `npm` from `PATH`, the token
 from `with_github_token`. The function is exported, as `isPlainPluginId` is, so the checks can
 reach it; the README does not offer it to projects.
+
+How the bash form reaches it, on every OS:
+
+- `need_deps` takes the directory of `lib.sh` from `${BASH_SOURCE[0]}` when it runs, with bash's
+  own string operations, not `dirname`, so a `PATH` without coreutils still reaches `node`.
+- It passes the path of `lib.mjs` to `node` as an argument, never written into the script. Git
+  Bash converts a `/d/…` path in a program's arguments, and nowhere else.
+- The script imports it through `pathToFileURL`. Node's ES module loader refuses a bare
+  `D:\…` path, reading `D:` as a URL scheme (`ERR_UNSUPPORTED_ESM_URL_SCHEME`, measured).
+- Importing `lib.mjs` stays inert: the judgement is a function, and nothing new runs at load.
+- When that `node` itself fails — not found, or the import or the comparison throws — `need_deps`
+  stops with `die`, naming node and its status, with the hint `Run: npm install`. It does not
+  install on a guess: an install on every run, from a comparison that cannot run, would hide the
+  fault behind seconds of npm on every `./run`. Nor does it leave the stop to the caller's
+  `set -e`, which would end the script with no line saying why.
 
 D1 has three exceptions and three fields, D5 a sentence and D6 two more: a second copy, in
 `lib.sh`'s inline `node -e` as `need_plugins` keeps its own, would be two rules to keep in step
@@ -176,15 +213,22 @@ which would change how the bash form starts npm and finds its token, beyond this
 
 - AC1 (R1, R3): Given one dataset of rows, each a lockfile and a record (or their absence) and the
   expected outcome, When each row runs against `lib.sh` and against `lib.mjs` with npm stubbed,
-  Then both forms install or not as the row expects, and print the same lines. The rows: the
-  board project's pull (two paths added); a version changed; a `resolved` changed with the same
-  version; a path only in the record; the root entry only in the lockfile; a skipped optional
-  entry; a field outside the three differing; no `node_modules` with a lockfile of packages; no
+  Then both forms install or not as the row expects, and print the same lines, the note's text
+  included as the row states it. The rows, each with `node_modules` present unless it says
+  otherwise: the board project's pull (two paths added: not installed, 2 differences); a version
+  changed; a `resolved` changed with the same version; a path whose version and `resolved` both
+  changed (one difference); a path only in the record; a path added and another removed (the
+  added one named, 2 differences); the root entry only in the lockfile; a skipped optional entry;
+  a field outside the three differing; no `node_modules` with a lockfile of packages; no
   `node_modules` with a lockfile of only its root; `node_modules` with no record; a lockfile with
-  conflict markers; no lockfile with `node_modules`; no lockfile and no `node_modules`.
+  conflict markers, with `node_modules` and a record that otherwise matches; the same lockfile
+  with no `node_modules`; a lockfile with no `packages` object; a record that is not valid JSON;
+  no lockfile with `node_modules`; no lockfile and no `node_modules`.
 - AC2 (R3): Given a row that installs over an existing `node_modules`, When it runs, Then the
-  note names the first differing path and the number of differences, and a first install prints
-  only the step line.
+  note is D5's text for the first difference, or D6's for an unreadable file, and a first install
+  over a readable lockfile prints only the step line.
+- AC5 (R4): Given the bash form with no `node` on `PATH`, When `need_deps` runs over a lockfile,
+  Then it stops with status 1 naming node, and runs nothing after it.
 - AC3 (R2): Given today's `need_deps` cases — a token when `.npmrc` asks for one, none when it
   does not, and a failed install that stops the script — When `./check` runs, Then they pass as
   before.
