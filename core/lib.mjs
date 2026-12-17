@@ -1,3 +1,4 @@
+// @ts-check
 // The kit's preflight for a project whose ./run is a Node script: the Node form of core/lib.sh,
 // the same on Windows, macOS and Ubuntu, with no shell and no bash.
 //
@@ -26,9 +27,21 @@ import {
 import { constants as osConstants } from 'node:os'
 import { join, posix, win32 } from 'node:path'
 
+/** @import { SpawnSyncOptions, SpawnSyncReturns } from 'node:child_process' */
+
 // ── output ───────────────────────────────────────────────────────────────────
 
-/** The colours for a stream that is, or is not, a terminal: lib.sh's escapes, or nothing. */
+/**
+ * The six colours: each an escape for a terminal, or empty.
+ * @typedef {{ BOLD: string, DIM: string, RED: string, GREEN: string, YELLOW: string, OFF: string }} Colours
+ */
+
+/**
+ * The colours for a stream that is, or is not, a terminal: lib.sh's escapes, or nothing.
+ * @internal
+ * @param {boolean} isTTY
+ * @returns {Colours}
+ */
 export function colours(isTTY) {
   return isTTY
     ? { BOLD: '\x1b[1m', DIM: '\x1b[2m', RED: '\x1b[31m', GREEN: '\x1b[32m', YELLOW: '\x1b[33m', OFF: '\x1b[0m' }
@@ -42,23 +55,36 @@ export const { BOLD, DIM, RED, GREEN, YELLOW, OFF } = colours(process.stdout.isT
 // gets Node's own stream, which hands a Windows console its own characters and writes a terminal
 // at once on every OS; a pipe or a file gets writeSync, as Node's stream to a pipe may wait. Raw
 // bytes in a Windows console are read in its code page, so → would print as mojibake.
+/**
+ * @param {NodeJS.WriteStream} stream
+ * @param {number} fd
+ * @returns {(text: string) => void}
+ */
 const writer = (stream, fd) => (text) => (stream.isTTY ? stream.write(text) : writeSync(fd, text))
 const out = writer(process.stdout, 1)
 const err = writer(process.stderr, 2)
 
+/** @param {string} text */
 export function step(text) {
   out(`${BOLD}→ ${text}${OFF}\n`)
 }
 
+/** @param {string} text */
 export function ok(text) {
   out(`${GREEN}✓ ${text}${OFF}\n`)
 }
 
+/** @param {string} text */
 export function note(text) {
   out(`${DIM}  ${text}${OFF}\n`)
 }
 
-/** Fail with an instruction, not just a symptom: the hint is what to do about it. Exits 1. */
+/**
+ * Fail with an instruction, not just a symptom: the hint is what to do about it. Exits 1.
+ * @param {string} message
+ * @param {string} [hint]
+ * @returns {never}
+ */
 export function die(message, hint) {
   err(`${RED}✗ ${message}${OFF}\n`)
   if (hint !== undefined) err(`${YELLOW}  ${hint}${OFF}\n`)
@@ -67,7 +93,21 @@ export function die(message, hint) {
 
 // ── starting programs ────────────────────────────────────────────────────────
 
-/** This machine, as startOf and npmScript read it. */
+/**
+ * The machine findProgram, npmScript and startOf read, so the kit's checks can stand in for one.
+ * @internal
+ * @typedef {object} Where
+ * @property {NodeJS.Platform} platform
+ * @property {NodeJS.ProcessEnv} env
+ * @property {string} execPath
+ * @property {(file: string) => boolean} exists
+ * @property {(file: string) => string} realpath
+ */
+
+/**
+ * This machine, as startOf and npmScript read it.
+ * @returns {Where}
+ */
 const here = () => ({
   platform: process.platform,
   env: process.env,
@@ -76,9 +116,14 @@ const here = () => ({
   realpath: realpathSync,
 })
 
+/** @param {NodeJS.Platform} platform */
 const pathOf = (platform) => (platform === 'win32' ? win32 : posix)
 
-/** `PATH` as the environment holds it: Windows' own variable may be spelt `Path`. */
+/**
+ * `PATH` as the environment holds it: Windows' own variable may be spelt `Path`.
+ * @param {Where} where
+ * @returns {string[]}
+ */
 function searchPath(where) {
   const value = where.env.PATH ?? where.env.Path ?? ''
   return value.split(where.platform === 'win32' ? ';' : ':').filter((dir) => dir !== '')
@@ -87,6 +132,9 @@ function searchPath(where) {
 /**
  * The file `name` names on `PATH`, or null. On Windows only a name with an extension from
  * `PATHEXT` is a program, as Node's own search has it: an extensionless file is passed over.
+ * @param {string} name
+ * @param {Where} [where] The kit's own, for its checks: the machine, this one when left out.
+ * @returns {string | null}
  */
 export function findProgram(name, where = here()) {
   const p = pathOf(where.platform)
@@ -108,12 +156,17 @@ export function findProgram(name, where = here()) {
  * from the `npm` on `PATH`, by its real path (a symlink to the script, Node's installer folder
  * on Windows, or a prefix's `lib/` elsewhere); else from `npm_execpath`; else beside the running
  * Node. Throws, naming what it searched, when none is there.
+ * @internal
+ * @param {'npm' | 'npx'} which
+ * @param {Where} [where] The kit's own, for its checks: the machine, this one when left out.
+ * @returns {string}
  */
 export function npmScript(which, where = here()) {
   const p = pathOf(where.platform)
   const script = which === 'npx' ? 'npx-cli.js' : 'npm-cli.js'
-  const bundled = (dir) => p.join(dir, 'node_modules', 'npm', 'bin', script)
-  const prefixed = (dir) => p.join(dir, '..', 'lib', 'node_modules', 'npm', 'bin', script)
+  const bundled = (/** @type {string} */ dir) => p.join(dir, 'node_modules', 'npm', 'bin', script)
+  const prefixed = (/** @type {string} */ dir) => p.join(dir, '..', 'lib', 'node_modules', 'npm', 'bin', script)
+  /** @type {string[]} */
   const candidates = []
   const npm = findProgram('npm', where)
   if (npm !== null) {
@@ -141,13 +194,17 @@ export function npmScript(which, where = here()) {
 // so `%NAME%` is never expanded, and the space, so a path with one stays one word.
 const CMD_META = /([()\][%!^"`<>&|;, *?])/g
 
-/** The program of a cmd.exe line: its metacharacters escaped once. */
+/**
+ * The program of a cmd.exe line: its metacharacters escaped once.
+ * @param {string} file
+ */
 const cmdProgram = (file) => file.replace(CMD_META, '^$1')
 
 /**
  * One argument of a cmd.exe line that starts a `.cmd` or `.bat`: quoted as Windows programs read
  * a command line (backslashes before a quote doubled, the quote escaped), then its metacharacters
  * escaped twice, as cmd reads the line once and the batch file's `%*` again.
+ * @param {string} arg
  */
 function cmdArgument(arg) {
   const quoted = `"${String(arg)
@@ -157,12 +214,21 @@ function cmdArgument(arg) {
 }
 
 /**
+ * How to start a program: `file` with `args`, through cmd.exe when `viaCmd`.
+ * @typedef {{ file: string, args: string[], viaCmd: boolean }} Start
+ */
+
+/**
  * How to start `name` with `args`, as data: `{ file, args, viaCmd }`, or null when `name` is not
  * on `PATH`. npm and npx are the running Node with npm's own script (and throw as npmScript does).
  * Anything else is the file PATH gives. On Windows a `.cmd` or `.bat` (Claude Code installed with
  * npm) cannot start without a shell, so it goes through cmd.exe, every argument escaped so it
  * arrives as given: start it with `windowsVerbatimArguments: viaCmd`, which hands cmd the line
  * exactly as built here.
+ * @param {string} name
+ * @param {string[]} [args]
+ * @param {Where} [where] The kit's own, for its checks: the machine, this one when left out.
+ * @returns {Start | null}
  */
 export function startOf(name, args = [], where = here()) {
   if (name === 'npm' || name === 'npx')
@@ -180,7 +246,11 @@ export function startOf(name, args = [], where = here()) {
   return { file, args, viaCmd: false }
 }
 
-/** spawnSync of a start, with the options it needs on top of the caller's. */
+/**
+ * spawnSync of a start, with the options it needs on top of the caller's.
+ * @param {Start} start
+ * @param {SpawnSyncOptions} options
+ */
 function spawnStart(start, options) {
   return spawnSync(start.file, start.args, {
     windowsHide: true,
@@ -190,26 +260,40 @@ function spawnStart(start, options) {
 }
 
 /**
+ * A program's answer: its status, and its output as text.
+ * @typedef {{ status: number | null, stdout: string, stderr: string }} Answer
+ */
+
+/**
  * Asks a program a question: its status and output, or null when it is not on `PATH`. The
  * answer is the point, so neither a missing program nor a failure stops anything.
+ * @param {string} name
+ * @param {string[]} [args]
+ * @param {SpawnSyncOptions} [options]
+ * @returns {Answer | null}
  */
 export function ask(name, args = [], options = {}) {
   const start = startOf(name, args)
   if (start === null) return null
-  const result = spawnStart(start, { encoding: 'utf8', ...options })
+  const result = /** @type {SpawnSyncReturns<string>} */ (spawnStart(start, { encoding: 'utf8', ...options }))
   return { status: result.status, stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
 }
 
 /**
  * Runs a program on the caller's terminal and returns its status. A program that is not on
  * `PATH`, or that cannot start, stops the script naming it.
+ * @param {string} name
+ * @param {string[]} [args]
+ * @param {SpawnSyncOptions} [options]
+ * @returns {number}
  */
 export function run(name, args = [], options = {}) {
   let start
   try {
     start = startOf(name, args)
   } catch (error) {
-    die(error.message, 'Install Node with its npm, or put npm on PATH.')
+    // startOf throws only npmScript's Error.
+    die(/** @type {Error} */ (error).message, 'Install Node with its npm, or put npm on PATH.')
   }
   if (start === null) die(`${name} is not on PATH.`, `Install ${name}, then run this again.`)
   const result = spawnStart(start, { stdio: 'inherit', ...options })
@@ -217,7 +301,12 @@ export function run(name, args = [], options = {}) {
   return result.status ?? 1
 }
 
-/** A program that failed stops the script, naming it and its status, as `set -e` would. */
+/**
+ * A program that failed stops the script, naming it and its status, as `set -e` would.
+ * @param {string} name
+ * @param {string[]} args
+ * @param {number} status
+ */
 function stopOnFailure(name, args, status) {
   if (status !== 0)
     die(`${[name, ...args].join(' ')} failed with status ${status}.`, 'Fix the cause above, then run this again.')
@@ -245,6 +334,7 @@ export function loadEnvFile() {
 /**
  * Copies `.env.example` to `.env` when there is none, and says so. Returns true when it created
  * the file, where lib.sh's need_env returns non-zero, so a caller notes what only it knows.
+ * @returns {boolean}
  */
 export function needEnv() {
   if (existsSync('.env')) return false
@@ -282,6 +372,8 @@ export function needNode() {
  * Runs `name` with `args`, a GitHub token in its environment only: `GITHUB_TOKEN` when the
  * environment has one, as CI does, else the GitHub CLI's login. Stops when there is none, or
  * when the program fails.
+ * @param {string} name
+ * @param {string[]} [args]
  */
 export function withGithubToken(name, args = []) {
   let token = process.env.GITHUB_TOKEN || ''
@@ -302,11 +394,18 @@ export function withGithubToken(name, args = []) {
   stopOnFailure(name, args, run(name, args, { env: { ...process.env, GITHUB_TOKEN: token } }))
 }
 
-/** A lockfile's `packages`, by path, or null when the text is not JSON or holds no such object. */
+/**
+ * A lockfile's `packages`, by path, or null when the text is not JSON or holds no such object.
+ * @param {string} text
+ * @returns {Record<string, { version?: unknown, resolved?: unknown, link?: unknown, optional?: unknown }> | null}
+ */
 function packagesOf(text) {
   try {
-    const packages = JSON.parse(text).packages
-    return packages !== null && typeof packages === 'object' && !Array.isArray(packages) ? packages : null
+    // A text that is JSON null throws here, as it did untyped, and is caught below.
+    const packages = /** @type {{ packages?: unknown }} */ (JSON.parse(text)).packages
+    return packages !== null && typeof packages === 'object' && !Array.isArray(packages)
+      ? /** @type {Record<string, { version?: unknown, resolved?: unknown, link?: unknown, optional?: unknown }>} */ (packages)
+      : null
   } catch {
     return null
   }
@@ -314,6 +413,7 @@ function packagesOf(text) {
 
 // What decides which package sits at a path. The rest of an entry describes the package, and
 // differs with the npm that wrote it.
+/** @type {readonly ('version' | 'resolved' | 'link')[]} */
 const INSTALLED = ['version', 'resolved', 'link']
 
 /**
@@ -322,11 +422,17 @@ const INSTALLED = ['version', 'resolved', 'link']
  * absent, and whether `node_modules` exists. Null when it does not; else `{ note }`, the line
  * saying why, or null where a first install needs none. Without a lockfile, only a missing
  * `node_modules` installs. Spec: docs/superpowers/specs/2026-12-17-stale-dependencies-design.md.
+ * @internal
+ * @param {string | null} lock
+ * @param {string | null} record
+ * @param {boolean} modules
+ * @returns {{ note: string | null } | null}
  */
 export function depsVerdict(lock, record, modules) {
   if (lock === null) return modules ? null : { note: null }
   const wanted = packagesOf(lock)
   if (wanted === null) return { note: 'package-lock.json could not be read' }
+  /** @type {Record<string, { version?: unknown, resolved?: unknown, link?: unknown, optional?: unknown }> | null} */
   let have = {}
   if (modules && record !== null) {
     have = packagesOf(record)
@@ -334,6 +440,7 @@ export function depsVerdict(lock, record, modules) {
   }
   // The lockfile's paths in its order, then the record's own; one difference per path. The root
   // is never installed, and npm skips an optional package built for another platform.
+  /** @type {string[]} */
   const differences = []
   for (const [path, entry] of Object.entries(wanted)) {
     if (path === '') continue
@@ -352,7 +459,11 @@ export function depsVerdict(lock, record, modules) {
   return { note: `node_modules does not match package-lock.json: ${differences[0]} (${count})` }
 }
 
-/** A file's text, or null when it cannot be read. */
+/**
+ * A file's text, or null when it cannot be read.
+ * @param {string} file
+ * @returns {string | null}
+ */
 function textOf(file) {
   try {
     return readFileSync(file, 'utf8')
@@ -381,34 +492,44 @@ export function needDeps() {
   else stopOnFailure('npm', ['install'], run('npm', ['install']))
 }
 
-/** Whether `id` is a plain plugin id: `<name>@<marketplace>`, nothing but letters, digits, `.`, `_`, `-`. */
+/**
+ * Whether `id` is a plain plugin id: `<name>@<marketplace>`, nothing but letters, digits, `.`, `_`, `-`.
+ * @internal
+ * @param {string} id
+ * @returns {boolean}
+ */
 export const isPlainPluginId = (id) => /^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+$/.test(id)
 
 /**
  * Asks claude for its plugin list: ask(), but a program that could not start keeps spawnSync's
  * error, so the stop can say so. Returns the installed plugins, or dies naming the claude it ran
  * and the cause.
+ * @param {SpawnSyncOptions} answer
+ * @returns {{ id: string, scope: string, projectPath: string }[]}
  */
 function listPlugins(answer) {
-  const start = startOf('claude', ['plugin', 'list', '--json'])
+  // needPlugins found claude before it asks.
+  const start = /** @type {Start} */ (startOf('claude', ['plugin', 'list', '--json']))
   const path = findProgram('claude')
+  /** @type {(cause: string) => never} */
   const stop = (cause) => die(`Could not list Claude Code's installed plugins: ${path} ${cause}.`, 'Run: claude plugin list')
-  const result = spawnStart(start, { encoding: 'utf8', ...answer })
+  const result = /** @type {SpawnSyncReturns<string>} */ (spawnStart(start, { encoding: 'utf8', ...answer }))
   if (result.error) stop(`could not be started: ${result.error.message}`)
   // A claude a signal killed has no status; the shell says 128 plus the signal's number.
-  const status = result.status ?? 128 + (osConstants.signals[result.signal] ?? 0)
+  const status = result.status ?? 128 + (result.signal === null ? 0 : osConstants.signals[result.signal])
   if (status !== 0) stop(`exited with status ${status}`)
   const stdout = result.stdout ?? ''
   if (stdout.trim() === '') stop('printed nothing')
+  /** @type {unknown} */
   let plugins
   try {
-    plugins = JSON.parse(stdout)
+    plugins = /** @type {unknown} */ (JSON.parse(stdout))
   } catch {
     plugins = null
   }
   if (!Array.isArray(plugins) || plugins.some((p) => p === null || typeof p !== 'object'))
     stop('printed output that is not a JSON list')
-  return plugins
+  return /** @type {{ id: string, scope: string, projectPath: string }[]} */ (plugins)
 }
 
 /**
@@ -418,9 +539,10 @@ function listPlugins(answer) {
  */
 export function needPlugins() {
   if (!existsSync('.claude/settings.json')) return
+  /** @type {string[]} */
   let wanted = []
   try {
-    const settings = JSON.parse(readFileSync('.claude/settings.json', 'utf8'))
+    const settings = /** @type {{ enabledPlugins?: Record<string, unknown> }} */ (JSON.parse(readFileSync('.claude/settings.json', 'utf8')))
     wanted = Object.entries(settings.enabledPlugins ?? {})
       .filter(([, on]) => on === true)
       .map(([id]) => id)
@@ -447,7 +569,7 @@ export function needPlugins() {
   // Installed for this repository means a project-scope entry whose projectPath is this
   // directory. Both sides go through the native realpath: on Windows the other keeps an 8.3 short
   // name and the case it was given.
-  const real = (path) => {
+  const real = (/** @type {string} */ path) => {
     try {
       return realpathSync.native(path)
     } catch {
@@ -456,8 +578,11 @@ export function needPlugins() {
   }
   // Claude Code's own error goes to the terminal, as in lib.sh, so a stop can be told apart from
   // another. No stdin: a claude that asked would wait for an answer nobody gives.
+  /** @type {SpawnSyncOptions} */
   const answer = { stdio: ['ignore', 'pipe', 'inherit'] }
+  /** @type {SpawnSyncOptions} */
   const quiet = { stdio: ['ignore', 'ignore', 'inherit'] }
+  /** @type {string[]} */
   let missing = []
   const here = real('.')
   const have = new Set(
@@ -474,7 +599,8 @@ export function needPlugins() {
     try {
       const markets = ask('claude', ['plugin', 'marketplace', 'list', '--json'], answer)
       registered =
-        markets?.status === 0 && JSON.parse(markets.stdout).some((m) => m.name === 'claude-plugins-official')
+        markets?.status === 0 &&
+        /** @type {{ name: string }[]} */ (JSON.parse(markets.stdout)).some((m) => m.name === 'claude-plugins-official')
     } catch {
       // Not JSON: not registered.
     }
@@ -520,6 +646,12 @@ exec bash "$f" "$@"
  * Installs one hook's wrapper in the hooks directory, or removes it, as lib.sh's _hook does. A
  * wrapper carries `# <marker> <name>` on a line of its own; one whose marker the kit has used is
  * ours to rewrite or remove, and a hook without it is the project's own and is never touched.
+ * @param {string} dir
+ * @param {string} name
+ * @param {boolean} wanted
+ * @param {string} wrapper
+ * @param {RegExp} marker
+ * @param {string} how
  */
 function installHook(dir, name, wanted, wrapper, marker, how) {
   // Joined as lib.sh joins it, not with join, which turns git's forward slashes into backslashes
@@ -569,12 +701,16 @@ function installHook(dir, name, wanted, wrapper, marker, how) {
   ok(`${name} hook`)
 }
 
-/** Whether charter.json, at the repository root, names typescript in any workspace. */
+/**
+ * Whether charter.json, at the repository root, names typescript in any workspace.
+ * @param {string} root
+ * @returns {boolean}
+ */
 function namesTypescript(root) {
   const file = join(root, 'charter.json')
   if (!existsSync(file)) return false
   try {
-    const manifest = JSON.parse(readFileSync(file, 'utf8')) ?? {}
+    const manifest = /** @type {{ workspaces?: Record<string, unknown> } | null} */ (JSON.parse(readFileSync(file, 'utf8'))) ?? {}
     return Object.values(manifest.workspaces ?? {}).some((modules) => Array.isArray(modules) && modules.includes('typescript'))
   } catch {
     return die('charter.json is not valid JSON.', 'Fix it, then run this again.')
@@ -591,8 +727,9 @@ function namesTypescript(root) {
 export function needHooks() {
   const inside = ask('git', ['rev-parse', '--is-inside-work-tree'])
   if (inside === null || inside.status !== 0) return
-  const hooks = ask('git', ['rev-parse', '--git-path', 'hooks']).stdout.trim()
-  const root = ask('git', ['rev-parse', '--show-toplevel']).stdout.trim()
+  // git answered the ask above, so it is on PATH.
+  const hooks = /** @type {Answer} */ (ask('git', ['rev-parse', '--git-path', 'hooks'])).stdout.trim()
+  const root = /** @type {Answer} */ (ask('git', ['rev-parse', '--show-toplevel'])).stdout.trim()
   const typescript = namesTypescript(root)
   installHook(
     hooks,

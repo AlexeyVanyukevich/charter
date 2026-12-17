@@ -1,0 +1,12 @@
+{
+  "extends": "charter/stacks/node/tsconfig",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "rootDir": "../../core",
+    "outDir": "../../core"
+  },
+  "files": ["../../core/lib.mjs"]
+}
