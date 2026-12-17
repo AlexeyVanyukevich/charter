@@ -1,6 +1,6 @@
 # charter — installing when node_modules no longer matches the lockfile
 
-Status: **approved**, 2026-12-17. Task: CHR-30 on the board.
+Status: **built**, 2026-12-17. Task: CHR-30 on the board.
 
 > **This is a decision record, not a description of the system.**
 >
