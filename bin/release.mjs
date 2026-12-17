@@ -5,7 +5,7 @@
 
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { KitError } from './modules.mjs'
 import { manifestFile } from './sync.mjs'
 
@@ -98,6 +98,18 @@ export function survey(root) {
   return { tag, previous, commits, level, because, proposed: bump(previous, level) }
 }
 
+// The bash release.verify runs in, { file, found }: the PATH's, except on Windows. There
+// System32 comes early on the PATH, and where WSL is installed it holds WSL's bash.exe, which
+// runs the project at /mnt/c, without its node and stopping on a CRLF shebang. Git's own
+// launcher, bin/bash.exe, is three levels above git --exec-path (<git>/mingw64/libexec/git-core
+// or another toolchain's), and puts Git's /usr/bin first on the PATH, so a bash the command
+// starts is Git's as well; usr/bin/bash.exe beside it does not.
+export function verifyShell(where) {
+  if (where.platform !== 'win32') return { file: 'bash', found: true }
+  const file = win32.join(where.execPath(), '..', '..', '..', 'bin', 'bash.exe')
+  return { file, found: where.exists(file) }
+}
+
 // Each gate is { ok: true | false | null, text }: null is a gate that could not be judged here
 // and says why. release.verify runs only when every other gate passed; its output goes to stderr.
 export function gates(root, settings, commits) {
@@ -133,8 +145,13 @@ export function gates(root, settings, commits) {
   } else if (results.some((result) => result.ok === false)) {
     gate(null, 'release.verify not run: a gate above failed')
   } else {
-    const run = spawnSync('bash', ['-c', settings.verify], { cwd: root, stdio: ['ignore', 2, 2] })
-    gate(run.status === 0, run.status === 0 ? 'release.verify passed' : `release.verify failed — ${settings.verify} exited ${run.status ?? run.error?.message}`)
+    const shell = verifyShell({ platform: process.platform, execPath: () => git(root, '--exec-path'), exists: existsSync })
+    if (!shell.found) {
+      gate(false, `release.verify not run — Git's bash is not at ${shell.file}: install Git for Windows`)
+    } else {
+      const run = spawnSync(shell.file, ['-c', settings.verify], { cwd: root, stdio: ['ignore', 2, 2] })
+      gate(run.status === 0, run.status === 0 ? 'release.verify passed' : `release.verify failed — ${settings.verify} exited ${run.status ?? run.error?.message}`)
+    }
   }
   return results
 }
