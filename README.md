@@ -272,7 +272,7 @@ session has no skill.
 | `core` | `testing.md` | always | Tests first, datasets over test bodies, derived facts, where tests live |
 | `backend` | `http.md` | `src/*`, `src/modules/**`, `src/shared/**` | The one error shape, its codes, `additionalProperties: false`, 4xx translation |
 | `backend` | `layout.md` | `src/**` | `modules/<entities>/` and its four singular files; `shared/`, `db/` |
-| `backend` | `database-tests.md` | `tests/integration/**` | Integration tests against a real PostgreSQL, started by Testcontainers |
+| `backend` | `database-tests.md` | `tests/integration/**` | A real PostgreSQL, never a mock; each test run's own databases, from a container or a named server |
 | `frontend` | `accessibility.md` | `src/**`, `**/*.css`, `**/*.html` | WCAG 2.2 AA; widget behaviour from the platform or a library; state, focus, announcements, page structure |
 | `frontend` | `journeys.md` | `tests/ui/**` | Find by role, an axe-core scan of every state, a keyboard-only journey, what review must admit |
 | `typescript` | `typescript.md` | `**/*.{ts,tsx,mts,cts}`, `**/tsconfig*.json` | Compiler strictness, no `any` in hand-written code |
