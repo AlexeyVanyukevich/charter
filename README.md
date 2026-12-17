@@ -107,7 +107,7 @@ with `CLAUDE_CODE_GIT_BASH_PATH`. Then start a new session.
 
 | Module | Kind | For | Brings |
 | ------ | ---- | --- | ------ |
-| `core` | — | every project | five rules, loaded always, and the backlog rule `charter.json` chooses; the `charter-release` skill; the commit-msg hook, and for projects whose workspaces name `typescript` the pre-commit hook; `lib.sh` and `lib.mjs`; ignore files |
+| `core` | — | every project | five rules, loaded always, and the backlog rule `charter.json` chooses; the `charter-release` skill; the commit-msg hook, and for projects whose workspaces name `typescript` the pre-commit hook; `lib.sh`, and `lib.mjs` with its type declaration; ignore files |
 | `backend` | domain | HTTP services | three rules, by path |
 | `frontend` | domain | web interfaces | two rules, by path; the `charter-mockup` skill; the `frontend-design` plugin |
 | `typescript` | stack | any TypeScript workspace | one rule, by path; the base tsconfig; Prettier; a lint config |
@@ -657,7 +657,17 @@ spawn(server.file, server.args, { stdio: 'ignore', windowsVerbatimArguments: ser
 ```
 
 `run(program, args)` runs one on the terminal and returns its status; `ask(program, args)`
-returns its status and output, or `null` when it is not on `PATH`.
+returns its status and output, or `null` when it is not on `PATH`. `findProgram(program)` returns
+the path `PATH` gives for a program, as those three find it, or `null`.
+
+**The core is typed.** It ships `core/lib.d.mts`, the declaration TypeScript makes of the JSDoc in
+`core/lib.mjs`, so a `./run` written in TypeScript under the `node` stack's tsconfig imports
+`charter/core/lib` as a JavaScript one does, and gets each function's types with no declaration
+of its own. The declaration names Node's own types, such as `SpawnSyncOptions`, so the project
+needs `@types/node`, which that tsconfig names. The functions above and the colours are what the
+kit supports. The module's other exports (`colours`, `npmScript`, `isPlainPluginId`,
+`depsVerdict` and the `Where` type) and the `where` parameter of `findProgram`, `npmScript` and
+`startOf` are the kit's own, for its checks, and may change in a minor release.
 
 ### Packages from GitHub Packages
 
@@ -783,6 +793,11 @@ far the pins are behind. A pin moves in a commit of its own, after `./check` pas
 new version. The fixture's lockfile stays ignored, because its `file:../..` entry would hold
 charter's own version. Transitive packages, such as those of `jsdom` and `html-validate`, can
 still drift.
+
+`core/lib.d.mts` is generated, never edited by hand. A change to `core/lib.mjs`, or to the
+fixture's `typescript` pin, rewrites it in the same commit with
+`(cd tests/fixture && npx tsc -p tsconfig.lib.json)`, the command `./check 25` prints when the
+two disagree.
 
 The fixture's install links this checkout's own `bin/charter.mjs`, and npm rewrites a linked bin
 whose hashbang line ends in CRLF. `.gitattributes` checks the bin out with LF ends on every

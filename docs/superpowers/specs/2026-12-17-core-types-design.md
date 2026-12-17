@@ -1,6 +1,6 @@
 # charter — type declarations for the Node core
 
-Status: **approved**, 2026-12-17. Task: CHR-28 on the board.
+Status: **built**, 2026-12-17. Task: CHR-28 on the board.
 
 > **This is a decision record, not a description of the system.**
 >

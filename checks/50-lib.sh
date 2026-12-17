@@ -39,7 +39,8 @@ out="$(cd "$tmp/importer" && "$NODE" --input-type=module -e '
   const lib = await import("charter/core/lib")
   if (process.cwd() !== before) process.exit(3)
   for (const fn of ["step", "ok", "note", "die", "loadEnvFile", "needDocker", "needNode", "needDeps",
-    "depsVerdict", "needPlugins", "needHooks", "needEnv", "withGithubToken", "startOf", "npmScript", "run", "ask"])
+    "depsVerdict", "needPlugins", "needHooks", "needEnv", "withGithubToken", "startOf", "findProgram", "npmScript",
+    "run", "ask"])
     if (typeof lib[fn] !== "function") { console.error("no " + fn); process.exit(4) }
   for (const c of ["BOLD", "DIM", "RED", "GREEN", "YELLOW", "OFF"])
     if (typeof lib[c] !== "string") { console.error("no " + c); process.exit(4) }
