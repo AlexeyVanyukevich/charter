@@ -83,6 +83,54 @@ fresh
 out="$(release 2>&1)" || fail "charter release failed with no charter.json"
 grep -qF 'no release.verify in charter.json' <<< "$out" || fail "with no release.verify, charter release did not say the checks were not run"
 
+# ── the bash release.verify runs in: the PATH's, but on Windows Git's own launcher ──
+# System32 comes early on a Windows PATH and, where WSL is installed, holds WSL's bash. Git's
+# launcher sits three levels above git --exec-path, whichever toolchain directory that is under.
+# name | platform | git --exec-path, or - for never asked | files there, ; between | the bash, or missing <path>
+while IFS='|' read -r name platform exec files expected; do
+  [ -n "$name" ] || continue
+  got="$(node --input-type=module -e '
+    import { verifyShell } from "./bin/release.mjs"
+    const [platform, exec, files] = process.argv.slice(1)
+    const where = {
+      platform,
+      execPath: () => { if (exec === "-") throw new Error("asked git"); return exec },
+      exists: (file) => files.split(";").includes(file),
+    }
+    const { file, found } = verifyShell(where)
+    console.log(found ? file : `missing ${file}`)' -- "$platform" "$exec" "$files" 2>&1)" ||
+    fail "$name: verifyShell failed: $got"
+  [ "$got" = "$expected" ] || fail "$name: release.verify's bash is '$got', not '$expected'"
+done <<'ROWS'
+Ubuntu|linux|-||bash
+macOS|darwin|-||bash
+Git for Windows, x64|win32|C:/Program Files/Git/mingw64/libexec/git-core|C:\Program Files\Git\bin\bash.exe;C:\Program Files\Git\usr\bin\bash.exe|C:\Program Files\Git\bin\bash.exe
+Git for Windows, arm64|win32|C:/Program Files/Git/clangarm64/libexec/git-core|C:\Program Files\Git\bin\bash.exe|C:\Program Files\Git\bin\bash.exe
+Git for Windows, x86, per user|win32|C:/Users/u/AppData/Local/Programs/Git/mingw32/libexec/git-core|C:\Users\u\AppData\Local\Programs\Git\bin\bash.exe|C:\Users\u\AppData\Local\Programs\Git\bin\bash.exe
+MinGit, which has no bash|win32|C:/MinGit/mingw64/libexec/git-core|C:\MinGit\usr\bin\sh.exe|missing C:\MinGit\bin\bash.exe
+ROWS
+
+# On Windows, end to end: a PATH holding node and Git's cmd/, as its installer leaves it outside
+# Git Bash, and no bash still runs release.verify, in Git's bash, and a bash that command starts
+# is Git's too.
+if [ "$(node -p process.platform)" = win32 ]; then
+  fresh
+  printf '{ "release": { "verify": "bash -c \\"uname -s\\" >&2" } }\n' > "$r/charter.json"
+  (cd "$r" && git add charter.json && git commit -qm 'chore: verify releases' && git push -q origin main)
+  bare="$(dirname "$(command -v node)"):$(cygpath -u "$(git --exec-path)/../../../cmd")"
+  out="$(cd "$r" && PATH="$bare" node "$charter" release 2>"$tmp/err")" ||
+    fail "with no bash on the PATH, charter release failed: $out $(cat "$tmp/err")"
+  grep -qxF '  ✓ release.verify passed' <<< "$out" || { echo "  ✗ with no bash on the PATH, release.verify did not pass:"; echo "$out"; cat "$tmp/err"; exit 1; }
+  grep -q '^MINGW' "$tmp/err" || fail "release.verify did not run in Git's bash: $(cat "$tmp/err")"
+  # A git with no bash beside it, as GIT_EXEC_PATH can make one, is refused naming where it looked.
+  # No origin: a fetch would need the missing git-core too.
+  (cd "$r" && git remote remove origin)
+  out="$(cd "$r" && GIT_EXEC_PATH='C:\NoGit\mingw64\libexec\git-core' node "$charter" release 2>&1)" &&
+    fail "with no bash beside git, charter release passed: $out"
+  grep -qxF "  ✗ release.verify not run — Git's bash is not at C:\\NoGit\\bin\\bash.exe: install Git for Windows" <<< "$out" ||
+    { echo "  ✗ with no bash beside git, charter release did not say where it looked:"; echo "$out"; exit 1; }
+fi
+
 # ── the gates: one row per state, each refused with its cause ─────────────────
 # name | what turns the fresh project into that state | what the refusal says
 
@@ -300,6 +348,7 @@ not a version|:|banana|banana
 ROWS
 
 echo "  ✓ charter release proposes the version from the commits since the last tag, shows them and"
-echo "    every gate, refuses each failed gate with its cause, and changes nothing; its notes"
+echo "    every gate, runs release.verify in Git's own bash on Windows, refuses each failed gate"
+echo "    with its cause, and changes nothing; its notes"
 echo "    skeleton sorts the commits into sections and suggests a title; and the cut bumps every"
 echo "    listed copy, commits through the commit rule, tags, reports stray copies, and never pushes"
