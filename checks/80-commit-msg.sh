@@ -11,8 +11,9 @@ trap 'rm -rf "$tmp"' EXIT
 fail() { echo "  ✗ $*"; exit 1; }
 
 # One row per message: the expected result, the words a refusal must contain (empty for a pass),
-# and the message, with \n for a newline. A refusal that names no reason leaves its author
-# guessing which part of the rule they broke.
+# and the message, with \n for a newline and \r for a carriage return: a Windows editor may save
+# the message with CRLF line ends, which git strips. A refusal that names no reason leaves its
+# author guessing which part of the rule they broke.
 #
 # Read with `read`, not `$(cat <<…)`: bash 3.2, macOS's, misparses the quotes in a heredoc
 # inside a command substitution and then exits 0 without running the rest of the script.
@@ -45,6 +46,13 @@ refuse|scope|fix(): add x
 refuse|capital|fix: Add x
 refuse|period|fix: add x.
 refuse|empty|# Only a comment\n
+pass||fix: add x\r\n
+pass||fix: add x\r\n\r\n
+pass||fix: add x\r\n# Please enter the commit message for your changes.\r\n#\r\n
+pass||fix: add x\r\n# ------------------------ >8 ------------------------\r\ndiff --git a/x b/x\r\n+Body. Long.\r\n
+refuse|one line|fix: add x\r\n\r\nWith a body.\r\n
+refuse|period|fix: add x.\r\n
+refuse|empty|# Only a comment\r\n\r\n
 ROWS
 cases="${cases%$'\n'}"
 
@@ -54,6 +62,8 @@ pad() { printf 'a%.0s' $(seq "$1"); }
 cases+=$'\n'"pass||fix: $(pad 67)"
 cases+=$'\n'"refuse|72|fix: $(pad 68)"
 cases+=$'\n'"pass||fix: x — $(pad 63)"
+cases+=$'\n'"pass||fix: $(pad 67)\\r\\n"
+cases+=$'\n'"refuse|73 characters|fix: $(pad 68)\\r\\n"
 
 checked=0
 while IFS='|' read -r expect reason message; do

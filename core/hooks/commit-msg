@@ -10,8 +10,9 @@ export LC_ALL=C
 
 types='feat fix docs test refactor perf build ci chore revert'
 
-# What git will record: nothing from the scissors line of `git commit -v` down, and no comments.
-message="$(sed '/^# -\{24\} >8 -\{24\}$/,$d' "$1" | grep -v '^#' || true)"
+# What git will record: no carriage return ending a line, as a Windows editor may save one,
+# nothing from the scissors line of `git commit -v` down, and no comments.
+message="$(sed -e $'s/\r$//' -e '/^# -\{24\} >8 -\{24\}$/,$d' "$1" | grep -v '^#' || true)"
 subject="$(grep -m1 . <<< "$message" || true)"
 
 refuse() {
