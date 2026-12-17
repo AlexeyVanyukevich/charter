@@ -101,14 +101,16 @@ for form in $FORMS; do
   ( cd "$repo" && call "$form" need_hooks ) >/dev/null || fail "[$form] need_hooks failed beside a non-executable wrapper"
   [ -x "$installed" ] || fail "[$form] need_hooks left the current wrapper without its executable bit"
 
-  # A project's own hook is never replaced; the developer is told the kit's is not installed.
+  # A project's own hook is never replaced; the developer is told the kit's is not installed, by
+  # the path git gives, forward slashes and all, on every OS.
   repo="$tmp/$form/foreign"
   git init -q "$repo"
   printf '#!/bin/sh\nexit 0\n' > "$repo/.git/hooks/commit-msg"
   cp "$repo/.git/hooks/commit-msg" "$tmp/hook.before"
   out="$(cd "$repo" && call "$form" need_hooks)" || fail "[$form] need_hooks failed beside a foreign hook"
   cmp -s "$repo/.git/hooks/commit-msg" "$tmp/hook.before" || fail "[$form] need_hooks replaced a foreign hook"
-  grep -q 'commit-msg' <<< "$out" || fail "[$form] need_hooks said nothing about the foreign hook: got '$out'"
+  grep -qxF "  .git/hooks/commit-msg is this project's own, so charter's is not installed." <<< "$out" ||
+    fail "[$form] need_hooks did not name the foreign hook as .git/hooks/commit-msg: got '$out'"
 
   # core.hooksPath moves the hooks directory, and the hook goes where git will look for it.
   repo="$tmp/$form/hookspath"
