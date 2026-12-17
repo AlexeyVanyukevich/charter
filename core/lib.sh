@@ -87,11 +87,33 @@ with_github_token() {
   GITHUB_TOKEN="$token" "$@"
 }
 
+# Installs when node_modules does not match package-lock.json, saying why. Whether it does is
+# lib.mjs's depsVerdict, asked through node, so both forms judge by one rule and print one note.
+# lib.mjs is found beside this file, by bash's own string operations, and handed to node as an
+# argument: Git Bash converts a /d/… path there and nowhere else, and an ES module import wants a
+# file URL, not D:/…. Node answers on one line: nothing, `install`, or `install <note>`.
+#
 # A project whose .npmrc reads ${GITHUB_TOKEN} installs from GitHub Packages and gets a token.
 # One that does not never needs the GitHub CLI.
 need_deps() {
-  [ -d node_modules ] && return 0
+  local core=${BASH_SOURCE[0]%/*}
+  [ "$core" != "${BASH_SOURCE[0]}" ] || core=.
+  local verdict
+  local status=0
+  verdict="$(node --input-type=module -e '
+    import { existsSync, readFileSync } from "node:fs"
+    import { pathToFileURL } from "node:url"
+    const { depsVerdict } = await import(pathToFileURL(process.argv[1]).href)
+    const text = (file) => { try { return readFileSync(file, "utf8") } catch { return null } }
+    const verdict = depsVerdict(text("package-lock.json"), text("node_modules/.package-lock.json"), existsSync("node_modules"))
+    if (verdict !== null) console.log(verdict.note === null ? "install" : `install ${verdict.note}`)
+  ' "$core/lib.mjs")" || status=$?
+  [ "$status" -eq 0 ] ||
+    die "Could not compare node_modules with package-lock.json: node exited with status $status." "Run: npm install"
+  [ -n "$verdict" ] || return 0
   step "Installing dependencies"
+  local why=${verdict#install}
+  if [ -n "$why" ]; then note "${why# }"; fi
   if grep -qs 'GITHUB_TOKEN' .npmrc; then
     with_github_token npm install
   else
