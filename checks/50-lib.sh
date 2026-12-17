@@ -371,18 +371,29 @@ done
 stub_path() {
   if [ "$1" = node ] && [ -n "$windows" ]; then cygpath -w "$bin/claude.cmd"; else echo "$bin/claude"; fi
 }
-# switch|value|cause
-listing_rows=(
-  'FAKE_FAILS|plugin list --json|exited with status 4'
-  'FAKE_LIST|killed|exited with status 143'
-  'FAKE_LIST|empty|printed nothing'
-  'FAKE_INSTALLED| |printed nothing'
-  'FAKE_INSTALLED|not json|printed output that is not a JSON list'
-  'FAKE_INSTALLED|{}|printed output that is not a JSON list'
-  'FAKE_INSTALLED|[null]|printed output that is not a JSON list'
-)
+# The status of the stub killed by SIGTERM, as the form gets it. A shell says 128 plus the signal's
+# number. On Windows no signal reaches Node: the stub's bash ends with the exit code its runtime
+# gives that death, and Node reports it as it is, as it does a real claude's. So that code is
+# asked of this bash, not typed.
+killed_status() {
+  if [ "$1" = node ] && [ -n "$windows" ]; then
+    "$NODE" -p 'require("child_process").spawnSync(process.argv[1], ["-c", "kill -TERM $$"]).status' "$bash_exe"
+  else
+    echo 143
+  fi
+}
 for form in $FORMS; do
   want="$(stub_path "$form")"
+  # switch|value|cause
+  listing_rows=(
+    'FAKE_FAILS|plugin list --json|exited with status 4'
+    "FAKE_LIST|killed|exited with status $(killed_status "$form")"
+    'FAKE_LIST|empty|printed nothing'
+    'FAKE_INSTALLED| |printed nothing'
+    'FAKE_INSTALLED|not json|printed output that is not a JSON list'
+    'FAKE_INSTALLED|{}|printed output that is not a JSON list'
+    'FAKE_INSTALLED|[null]|printed output that is not a JSON list'
+  )
   for row in "${listing_rows[@]}"; do
     IFS='|' read -r switch value cause <<< "$row"
     status=0
