@@ -1,6 +1,6 @@
 # charter — where a database test's PostgreSQL comes from
 
-Status: **approved**, 2026-12-17. Task: CHR-29 on the board.
+Status: **built**, 2026-12-17. Task: CHR-29 on the board.
 
 > **This is a decision record, not a description of the system.**
 >
