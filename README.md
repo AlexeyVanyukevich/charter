@@ -93,15 +93,13 @@ repository's git config, git sends it ahead of any credential helper, and GitHub
 "Repository not found".
 
 **On Windows the kit's shell parts need Git Bash,** which Git for Windows installs: `lib.sh` and
-a bash `./run` frame that sources it, and the session-start hook `init` writes, a POSIX shell
-line. `init` does not, and neither does a Node `./run` built on `lib.mjs`, below.
-`charter release` need not be started from Git Bash, but with `release.verify` set it runs the
-checks in Git for Windows' own bash, as "Cutting a release" says. An agent that finds no bash
-runs the hook through another shell, which cannot parse it, so the session starts without its
-path rules. The only sign is a hook error shown to the person — from PowerShell,
-`At line:1 char:65` — and the model sees nothing. Install Git for Windows, or, where it is
-installed somewhere the agent does not look, point the agent at its `bash.exe` — in Claude Code,
-with `CLAUDE_CODE_GIT_BASH_PATH`. Then start a new session.
+a bash `./run` frame that sources it, the commit-msg and pre-commit hooks git runs, and
+`release.verify`, which runs the checks in Git for Windows' own bash, as "Cutting a release"
+says. `init` does not need it, and neither does a Node `./run` built on `lib.mjs`, below.
+`charter release` need not be started from Git Bash. **The session-start hook `init` writes needs
+no shell and no bash,** so a session starts with its path rules whichever shell the agent runs
+its hooks in. It needs Claude Code 2.1.139 or newer, which added the `args` the hook is written
+in; 2.1.138 runs a bare `node`, which fails.
 
 ## Modules
 
@@ -160,9 +158,10 @@ and then adds what is missing, changing nothing that is set:
 - `@node_modules/charter/core/rules.md` in the root `CLAUDE.md`. A workspace needs no
   `CLAUDE.md` import of its own: rules are scoped by path.
 - in `.claude/settings.json`, a `SessionStart` hook that runs `charter sync` — or, on a clone
-  where `npm install` has not run yet, fails saying to run it. It is a shell line, so on Windows
-  it needs Git Bash, as under Install. The hook an older kit wrote is
-  rewritten where it stands. Then the plugins of the named modules, which are listed in a
+  where `npm install` has not run yet, fails saying to run it. It is written in Claude Code's
+  exec form, `node` with `args`, so it needs no shell, on Windows as elsewhere, but Claude Code
+  2.1.139 or newer, as under Install. The shell line an older kit wrote is rewritten where it
+  stands, at the root and in a workspace. Then the plugins of the named modules, which are listed in a
   module's `plugins.json`: `frontend` brings `frontend-design`, `playwright` the
   `playwright` plugin, and `figma` Figma's `figma` plugin. A plugin set to `false` stays off.
   Up to 3.2, `react` brought both; `init` turns nothing off, so a workspace onboarded then
