@@ -47,12 +47,24 @@ const usage =
 const settingsFile = join('.claude', 'settings.json')
 const coreImport = '@node_modules/charter/core/rules.md'
 const ignored = '.claude/rules/charter/'
-// The sync hook, for settings `up` below the root — '' at the root, '/..' in server. On a fresh
-// clone the kit is not installed yet, and node alone would print its module-not-found stack where
-// the person needs to read "run npm install".
-const hookCommand = (up = '') =>
+// The sync hook, in Claude Code's exec form: node runs a program that needs no shell, so the hook
+// works the same under bash, PowerShell and cmd. Claude Code 2.1.139 added `args`. The program
+// resolves the kit path it is given against CLAUDE_PROJECT_DIR. On a fresh clone the kit is not
+// installed yet, and node alone would print its module-not-found stack where the person needs to
+// read "run npm install".
+const hookProgram = [
+  "const { spawnSync } = require('node:child_process'), { existsSync } = require('node:fs'), { resolve } = require('node:path')",
+  "const f = resolve(process.env.CLAUDE_PROJECT_DIR || process.cwd(), process.argv[1])",
+  "if (!existsSync(f)) { console.error('charter: ' + f + ' is missing, so no path rule was synced. Run npm install.'); process.exit(1) }",
+  "process.exit(spawnSync(process.execPath, [f, 'sync'], { stdio: 'inherit' }).status ?? 1)",
+].join('\n')
+// The kit's path from a settings file `up` below the root — '' at the root, '/..' in server.
+const kitPath = (up = '') => `${up.replace(/^\//, '')}${up ? '/' : ''}node_modules/charter/bin/charter.mjs`
+const hookArgs = (up = '') => ['-e', hookProgram, kitPath(up)]
+// The shell line kits wrote before the exec form; init rewrites it where it stands.
+const shellHook = (up = '') =>
   `f="$CLAUDE_PROJECT_DIR${up}/node_modules/charter/bin/charter.mjs"; if [ -f "$f" ]; then node "$f" sync; else echo "charter: $f is missing, so no path rule was synced. Run npm install." >&2; exit 1; fi`
-// What older kits wrote at the root; init rewrites it where it stands.
+// What still older kits wrote at the root.
 const olderHookCommands = ['node "$CLAUDE_PROJECT_DIR/node_modules/charter/bin/charter.mjs" sync']
 // Their TypeScript rules contradict each other on relative imports, so no workspace takes both.
 const exclusive = ['node', 'react']
@@ -174,15 +186,22 @@ function reportAttribution(file, { added, left }) {
   if (added.length > 0) console.log(`✓ ${file}: set ${added.map((name) => `attribution.${name}`).join(' and ')} to ""`)
 }
 
-// Puts `command` in the settings' SessionStart hooks, keeping every other hook, and rewrites one
-// of `older` where it stands rather than adding beside it. Says what it did: set, rewritten, added.
-function addHook(settings, command, older = []) {
+// Puts the exec-form hook for `args` in the settings' SessionStart hooks, keeping every other hook,
+// and rewrites a hook whose command is one of `older` where it stands rather than adding beside
+// it. Says what it did: set, rewritten, added.
+function addHook(settings, args, older = []) {
   const sessionStart = settings.hooks?.SessionStart ?? []
   const has = (test) =>
-    sessionStart.some((entry) => Array.isArray(entry?.hooks) && entry.hooks.some((hook) => test(hook?.command)))
-  if (has((existing) => existing === command)) return 'set'
-  if (has((existing) => older.includes(existing))) {
-    const rewrite = (hook) => (older.includes(hook?.command) ? { ...hook, command } : hook)
+    sessionStart.some((entry) => Array.isArray(entry?.hooks) && entry.hooks.some((hook) => test(hook)))
+  const isCurrent = (hook) =>
+    hook?.command === 'node' && Array.isArray(hook.args) && JSON.stringify(hook.args) === JSON.stringify(args)
+  const isOlder = (hook) => typeof hook?.command === 'string' && older.includes(hook.command)
+  if (has(isCurrent)) return 'set'
+  if (has(isOlder)) {
+    const rewrite = (hook) => {
+      if (!isOlder(hook)) return hook
+      return { ...hook, command: 'node', args }
+    }
     settings.hooks = {
       ...settings.hooks,
       SessionStart: sessionStart.map((entry) =>
@@ -191,7 +210,7 @@ function addHook(settings, command, older = []) {
     }
     return 'rewritten'
   }
-  settings.hooks = { ...settings.hooks, SessionStart: [...sessionStart, { hooks: [{ type: 'command', command }] }] }
+  settings.hooks = { ...settings.hooks, SessionStart: [...sessionStart, { hooks: [{ type: 'command', command: 'node', args }] }] }
   return 'added'
 }
 
@@ -313,7 +332,7 @@ async function init({ names, workspace, backlog }) {
   if (newPlugins.length > 0) {
     settings.enabledPlugins = { ...enabled, ...Object.fromEntries(newPlugins.map((id) => [id, true])) }
   }
-  const hook = addHook(settings, hookCommand(), olderHookCommands)
+  const hook = addHook(settings, hookArgs(), [shellHook(), ...olderHookCommands])
   const attribution = addAttribution(settings)
   if (newPlugins.length > 0 || hook !== 'set' || attribution.added.length > 0) {
     mkdirSync('.claude', { recursive: true })
@@ -326,7 +345,8 @@ async function init({ names, workspace, backlog }) {
   reportAttribution(settingsFile, attribution)
 
   if (wsSettingsFile) {
-    const wsHook = addHook(wsSettings, hookCommand('/..'.repeat(key.split('/').length)))
+    const wsUp = '/..'.repeat(key.split('/').length)
+    const wsHook = addHook(wsSettings, hookArgs(wsUp), [shellHook(wsUp)])
     // The workspace's plugins are turned on where its sessions read them, as at the root; the
     // install need_plugins makes for the root serves them.
     const wsEnabled = wsSettings.enabledPlugins ?? {}
@@ -341,6 +361,7 @@ async function init({ names, workspace, backlog }) {
     }
     for (const id of wsNewPlugins) console.log(`✓ ${wsSettingsFile}: enabled ${id}`)
     if (wsHook === 'set') console.log(`  ${wsSettingsFile} already has the sync hook`)
+    else if (wsHook === 'rewritten') console.log(`✓ ${wsSettingsFile}: rewrote the sync hook an older kit wrote`)
     else console.log(`✓ ${wsSettingsFile}: SessionStart runs charter sync from the workspace`)
     reportAttribution(wsSettingsFile, wsAttribution)
   }
