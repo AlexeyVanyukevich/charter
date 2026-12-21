@@ -37,11 +37,41 @@ fail() { echo "  ✗ $*"; exit 1; }
 # link <directory> <link>. Git Bash's ln -s copies instead of linking; a junction needs no
 # privilege on Windows, and elsewhere Node ignores the type and makes a symlink.
 link() { node -e 'require("fs").symlinkSync(process.argv[1], process.argv[2], "junction")' "$1" "$2"; }
-hook='f="$CLAUDE_PROJECT_DIR/node_modules/charter/bin/charter.mjs"; if [ -f "$f" ]; then node "$f" sync; else echo "charter: $f is missing, so no path rule was synced. Run npm install." >&2; exit 1; fi'
 old_hook='node "$CLAUDE_PROJECT_DIR/node_modules/charter/bin/charter.mjs" sync'
-# A workspace's hook reaches the root's kit through one .. per level of the workspace's path.
-ws_hook() {
-  printf 'f="$CLAUDE_PROJECT_DIR/%s/node_modules/charter/bin/charter.mjs"; if [ -f "$f" ]; then node "$f" sync; else echo "charter: $f is missing, so no path rule was synced. Run npm install." >&2; exit 1; fi' "$1"
+# The one dataset of the hook's expected values. One row per settings file: its name, the shell
+# line's path from the project directory to the kit, and the kit path the exec form passes. A
+# workspace reaches the root's kit through one .. per level of its path.
+HOOK_ROWS='root|$CLAUDE_PROJECT_DIR|node_modules/charter/bin/charter.mjs
+server|$CLAUDE_PROJECT_DIR/..|../node_modules/charter/bin/charter.mjs
+web|$CLAUDE_PROJECT_DIR/..|../node_modules/charter/bin/charter.mjs
+apps/web|$CLAUDE_PROJECT_DIR/../..|../../node_modules/charter/bin/charter.mjs'
+# row <name> <field>: field 2 is the shell line's base, field 3 the kit path.
+row() { grep -m1 "^$1|" <<< "$HOOK_ROWS" | cut -d'|' -f"$2"; }
+kit_path() { row "$1" 3; }
+# The shell line a kit wrote before the exec form, for a settings file named in the dataset.
+shell_hook() {
+  printf 'f="%s/node_modules/charter/bin/charter.mjs"; if [ -f "$f" ]; then node "$f" sync; else echo "charter: $f is missing, so no path rule was synced. Run npm install." >&2; exit 1; fi' "$(row "$1" 2)"
+}
+# The settings value of a hook object: the exec form for a settings file in the dataset, with the
+# program the file holds.
+json_hook() {
+  node -p 'JSON.stringify({ type: "command", command: "node", args: ["-e", process.argv[1], process.argv[2]] })' "$2" "$(kit_path "$1")"
+}
+# The program init wrote, read from the settings file given.
+program_of() { node -p 'require(process.argv[1]).hooks.SessionStart[0].hooks[0].args[1]' "$1"; }
+# run_hook <settings file> <directory>: starts the written command and args as Claude Code does,
+# with no shell, the directory as cwd and CLAUDE_PROJECT_DIR; stdout and stderr pass through.
+run_hook() {
+  node -e '
+    const { spawnSync } = require("child_process")
+    const hooks = require(process.argv[1]).hooks.SessionStart.flatMap((e) => e.hooks)
+    const hook = hooks.find((h) => h.command === "node")
+    if (!hook) { console.error("no exec-form hook"); process.exit(99) }
+    const r = spawnSync(hook.command, hook.args, {
+      cwd: process.argv[2], env: { ...process.env, CLAUDE_PROJECT_DIR: process.argv[2] }, stdio: "inherit",
+    })
+    process.exit(r.status ?? 98)
+  ' "$1" "$2"
 }
 # Every init expected to succeed goes through init_ok <message> <directory> <init's arguments>….
 # It clears the stub's log first and, when init fails, prints to stderr the case's message, the
@@ -63,15 +93,22 @@ init_ok() {
     exit 1
   fi
 }
-# The settings file holds the one SessionStart hook given and, as JSON, the plugins given — none
-# when the third argument is left out.
+# The settings file holds the one SessionStart hook, in the exec form for the dataset row named
+# (node, -e, a program, the row's kit path) and, as JSON, the plugins given — none when the third
+# argument is left out.
 only_hook() {
   node -e '
     const s = require(process.argv[1])
-    const commands = s.hooks.SessionStart.flatMap((e) => e.hooks.map((h) => h.command))
-    if (JSON.stringify(commands) !== JSON.stringify([process.argv[2]])) throw new Error()
-    if (String(JSON.stringify(s.enabledPlugins)) !== process.argv[3]) throw new Error()
-  ' "$1" "$2" "${3:-undefined}" 2>/dev/null
+    const hooks = s.hooks.SessionStart.flatMap((e) => e.hooks)
+    if (hooks.length !== 1 || s.hooks.SessionStart.length !== 1) throw new Error("not one hook")
+    const [hook] = hooks
+    if (hook.type !== "command" || hook.command !== "node") throw new Error("not the exec form")
+    const [flag, program, kitPath, ...more] = hook.args
+    if (flag !== "-e" || typeof program !== "string" || program === "" || more.length > 0) throw new Error("args")
+    if (kitPath !== process.argv[2]) throw new Error("kit path " + kitPath)
+    if (/\bsh -c\b|\[ -f/.test(program)) throw new Error("a shell line")
+    if (String(JSON.stringify(s.enabledPlugins)) !== process.argv[3]) throw new Error("plugins")
+  ' "$1" "$(kit_path "$2")" "${3:-undefined}" 2>/dev/null
 }
 
 # attribution_is <settings file> <JSON>: the file's attribution is that value, keys in any order.
@@ -92,13 +129,7 @@ init_ok "init backend typescript node vitest failed" "$p" backend typescript nod
   { echo "  ✗ charter.json is not the four modules:"; cat "$p/charter.json"; exit 1; }
 [ "$(cat "$p/CLAUDE.md")" = '@node_modules/charter/core/rules.md' ] ||
   { echo "  ✗ CLAUDE.md is not the core import:"; cat "$p/CLAUDE.md"; exit 1; }
-node -e '
-  const s = require(process.argv[1])
-  const entries = s.hooks.SessionStart
-  if (entries.length !== 1 || entries[0].hooks.length !== 1) throw new Error("not one hook")
-  if (entries[0].hooks[0].type !== "command" || entries[0].hooks[0].command !== process.argv[2]) throw new Error("not sync")
-  if (s.enabledPlugins !== undefined) throw new Error("plugins for modules that bring none")
-' "$p/.claude/settings.json" "$hook" 2>/dev/null ||
+only_hook "$p/.claude/settings.json" root ||
   { echo "  ✗ settings.json does not hold exactly the sync hook:"; cat "$p/.claude/settings.json"; exit 1; }
 attribution_is "$p/.claude/settings.json" "$unsigned" || fail "a first init did not turn attribution off"
 [ "$(cat "$p/.gitignore")" = '.claude/rules/charter/' ] || fail ".gitignore does not ignore the synced rules"
@@ -116,11 +147,13 @@ done
 # Nothing to add means a file is not rewritten, so a project's own formatting survives.
 p="$(project formatted)"
 mkdir -p "$p/.claude"
-printf '{"attribution":%s,"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":%s}]}]}}\n' \
-  "$unsigned" "$(node -p 'JSON.stringify(process.argv[1])' "$hook")" > "$p/.claude/settings.json"
+program="$(program_of "$tmp/fresh/.claude/settings.json")"
+printf '{"attribution":%s,"hooks":{"SessionStart":[{"hooks":[%s]}]}}\n' \
+  "$unsigned" "$(json_hook root "$program")" > "$p/.claude/settings.json"
 cp "$p/.claude/settings.json" "$tmp/settings.before"
-init_ok "init with its hook already set failed" "$p" typescript >/dev/null
+out="$(init_ok "init with its hook already set failed" "$p" typescript)" || exit 1
 cmp -s "$p/.claude/settings.json" "$tmp/settings.before" || fail "init rewrote settings.json with nothing to add"
+grep -qF 'the sync hook is already set' <<< "$out" || fail "init did not say the hook was already set: $out"
 
 # ── the sync hook ─────────────────────────────────────────────────────────────
 
@@ -131,26 +164,34 @@ init_ok "init backend failed" "$p" backend >/dev/null
 rm -rf "$p/.claude/rules/charter"
 rmdir "$p/node_modules/charter"
 link "$PWD" "$p/node_modules/charter"
-out="$( cd "$p" && CLAUDE_PROJECT_DIR="$p" sh -c "$hook" )" || fail "the hook failed with the kit installed"
+out="$(run_hook "$p/.claude/settings.json" "$p")" || fail "the hook failed with the kit installed"
 [ -f "$p/.claude/rules/charter/@root/backend/http.md" ] || fail "the hook did not sync"
 [ "$(head -n 1 <<< "$out")" = "charter: this project keeps its backlog in docs/backlog.md. core's backlog rule follows." ] ||
   fail "the root hook did not print the file form of the backlog rule: got '$(head -n 1 <<< "$out")'"
 rm "$p/node_modules/charter"
-err="$( (cd "$p" && CLAUDE_PROJECT_DIR="$p" sh -c "$hook") 2>&1 >/dev/null )" && fail "the hook succeeded without the kit"
+err="$(run_hook "$p/.claude/settings.json" "$p" 2>&1 >/dev/null)" && fail "the hook succeeded without the kit"
 grep -q 'Run npm install' <<< "$err" && ! grep -q 'Cannot find module' <<< "$err" ||
   fail "without the kit, the hook did not say to run npm install: got '$err'"
 
 # The hook an older kit wrote is brought up to date where it stands, not kept beside a new one.
-p="$(project oldhook)"
-mkdir -p "$p/.claude"
-printf '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":%s}]},{"hooks":[{"type":"command","command":"echo own"}]}]}}\n' \
-  "$(node -p 'JSON.stringify(process.argv[1])' "$old_hook")" > "$p/.claude/settings.json"
-init_ok "init over an older kit's hook failed" "$p" >/dev/null
-node -e '
-  const commands = require(process.argv[1]).hooks.SessionStart.flatMap((e) => e.hooks.map((h) => h.command))
-  if (JSON.stringify(commands) !== JSON.stringify([process.argv[2], "echo own"])) throw new Error()
-' "$p/.claude/settings.json" "$hook" 2>/dev/null ||
-  { echo "  ✗ an older kit's hook was not rewritten in place:"; cat "$p/.claude/settings.json"; exit 1; }
+for older in "$(shell_hook root)" "$old_hook"; do
+  p="$(project oldhook)"
+  mkdir -p "$p/.claude"
+  printf '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":%s,"timeout":7}]},{"hooks":[{"type":"command","command":"echo own"}]}]}}\n' \
+    "$(node -p 'JSON.stringify(process.argv[1])' "$older")" > "$p/.claude/settings.json"
+  out="$(init_ok "init over an older kit's hook failed" "$p")" || exit 1
+  node -e '
+    const entries = require(process.argv[1]).hooks.SessionStart
+    const [hook] = entries[0].hooks
+    if (entries.length !== 2 || entries[0].hooks.length !== 1 || hook.command !== "node" || hook.args[0] !== "-e" ||
+      hook.args[2] !== process.argv[2] || hook.timeout !== 7 || entries[1].hooks[0].command !== "echo own") throw new Error()
+  ' "$p/.claude/settings.json" "$(kit_path root)" 2>/dev/null ||
+    { echo "  ✗ an older kit's hook was not rewritten in place:"; cat "$p/.claude/settings.json"; exit 1; }
+  grep -qF 'rewrote the sync hook an older kit wrote' <<< "$out" || fail "init did not say it rewrote the hook: $out"
+  cp "$p/.claude/settings.json" "$tmp/settings.before"
+  init_ok "a second init over a rewritten hook failed" "$p" >/dev/null
+  cmp -s "$p/.claude/settings.json" "$tmp/settings.before" || fail "a second run changed the rewritten settings"
+done
 
 # ── no modules: core alone ────────────────────────────────────────────────────
 
@@ -250,11 +291,11 @@ done
 
 # A session started in a workspace reads the workspace's settings, never the root's, so each
 # workspace gets the sync hook too, pointing at the root's kit. Nothing else is written there.
-only_hook "$p/server/.claude/settings.json" "$(ws_hook ..)" ||
+only_hook "$p/server/.claude/settings.json" server ||
   { echo "  ✗ server/.claude/settings.json does not hold exactly the workspace hook:"; cat "$p/server/.claude/settings.json"; exit 1; }
 # A workspace session reads only the workspace's settings, so its modules' plugins are turned on
 # there too; the root's install serves it.
-only_hook "$p/apps/web/.claude/settings.json" "$(ws_hook ../..)" '{"playwright@claude-plugins-official":true}' ||
+only_hook "$p/apps/web/.claude/settings.json" apps/web '{"playwright@claude-plugins-official":true}' ||
   { echo "  ✗ apps/web/.claude/settings.json does not hold the hook with ../.. and its plugin:"; cat "$p/apps/web/.claude/settings.json"; exit 1; }
 for ws in server apps/web; do
   [ "$(cd "$p/$ws" && find . -type f | sort)" = './.claude/settings.json' ] ||
@@ -274,10 +315,11 @@ init_ok "init into a workspace with its own settings failed" "$p" backend --work
 node -e '
   const s = require(process.argv[1])
   if (s.model !== "opus") throw new Error("model was dropped")
-  const commands = s.hooks.SessionStart.flatMap((e) => e.hooks.map((h) => h.command))
-  if (JSON.stringify(commands) !== JSON.stringify(["echo own", process.argv[2]])) throw new Error("hooks")
+  const hooks = s.hooks.SessionStart.flatMap((e) => e.hooks)
+  if (hooks.length !== 2 || hooks[0].command !== "echo own") throw new Error("own hook not kept first")
+  if (hooks[1].command !== "node" || hooks[1].args[0] !== "-e" || hooks[1].args[2] !== process.argv[2]) throw new Error("hooks")
   if (s.hooks.PreToolUse?.[0]?.hooks?.[0]?.command !== "echo pre") throw new Error("another hook event was dropped")
-' "$p/server/.claude/settings.json" "$(ws_hook ..)" 2>/dev/null ||
+' "$p/server/.claude/settings.json" "$(kit_path server)" 2>/dev/null ||
   { echo "  ✗ init changed or dropped something set in a workspace's settings:"; cat "$p/server/.claude/settings.json"; exit 1; }
 
 # A plugin a workspace turned off stays off there, as at the root.
@@ -295,16 +337,38 @@ node -e '
 rm -rf "$p/.claude/rules/charter"
 rmdir "$p/node_modules/charter"
 link "$PWD" "$p/node_modules/charter"
-printed="$(cd "$p/server" && CLAUDE_PROJECT_DIR="$p/server" sh -c "$(ws_hook ..)")" ||
+printed="$(run_hook "$p/server/.claude/settings.json" "$p/server")" ||
   fail "the workspace hook failed with the kit installed"
 [ -f "$p/.claude/rules/charter/server/backend/http.md" ] || fail "the workspace hook did not sync the root's mirror"
 head -1 <<< "$printed" | grep -q '^charter: this session started in server/, below the repository root' &&
   grep -qx '# Commits' <<< "$printed" && grep -qx '# Testing' <<< "$printed" ||
   { echo "  ✗ the workspace hook did not print core:"; head -5 <<< "$printed"; exit 1; }
 rm "$p/node_modules/charter"
-err="$( (cd "$p/server" && CLAUDE_PROJECT_DIR="$p/server" sh -c "$(ws_hook ..)") 2>&1 >/dev/null )" &&
+err="$(run_hook "$p/server/.claude/settings.json" "$p/server" 2>&1 >/dev/null)" &&
   fail "the workspace hook succeeded without the kit"
-grep -q 'Run npm install' <<< "$err" || fail "without the kit, the workspace hook did not say to run npm install: got '$err'"
+grep -q 'Run npm install' <<< "$err" && ! grep -q 'Cannot find module' <<< "$err" ||
+  fail "without the kit, the workspace hook did not say to run npm install: got '$err'"
+
+# A workspace's shell line, from an older kit, is rewritten where it stands, its other settings
+# kept, and a second run writes nothing.
+p="$(project ws-old)"
+mkdir -p "$p/server/.claude"
+printf '{"model":"opus","hooks":{"SessionStart":[{"hooks":[{"type":"command","command":%s}]},{"hooks":[{"type":"command","command":"echo own"}]}]}}\n' \
+  "$(node -p 'JSON.stringify(process.argv[1])' "$(shell_hook server)")" > "$p/server/.claude/settings.json"
+out="$(init_ok "init --workspace server over its shell line failed" "$p" backend --workspace server)" || exit 1
+node -e '
+  const s = require(process.argv[1])
+  const entries = s.hooks.SessionStart
+  const hook = entries[0].hooks[0]
+  if (s.model !== "opus" || entries.length !== 2 || hook.command !== "node" || hook.args[2] !== process.argv[2] ||
+    entries[1].hooks[0].command !== "echo own") throw new Error()
+' "$p/server/.claude/settings.json" "$(kit_path server)" 2>/dev/null ||
+  { echo "  ✗ a workspace's shell line was not rewritten in place:"; cat "$p/server/.claude/settings.json"; exit 1; }
+grep -qF 'server/.claude/settings.json: rewrote the sync hook an older kit wrote' <<< "${out//\\//}" ||
+  fail "init did not say it rewrote the workspace's hook: $out"
+cp "$p/server/.claude/settings.json" "$tmp/ws-settings.before"
+init_ok "a second init --workspace server over its rewritten hook failed" "$p" backend --workspace server >/dev/null
+cmp -s "$p/server/.claude/settings.json" "$tmp/ws-settings.before" || fail "a second run changed the rewritten workspace settings"
 
 # A UI workspace: a domain and five stacks, two of which ship a rule named journeys.md. The mirror
 # keeps them apart by module directory. figma's plugin is the workspace's; frontend's mockup
@@ -332,10 +396,10 @@ done
 onboarded() {
   mkdir -p "$(dirname "$1")"
   node -e '
-    const [file, command, more] = process.argv.slice(1)
+    const [file, hook, more] = process.argv.slice(1)
     const settings = {
       enabledPlugins: { "playwright@claude-plugins-official": true },
-      hooks: { SessionStart: [{ hooks: [{ type: "command", command }] }] },
+      hooks: { SessionStart: [{ hooks: [JSON.parse(hook)] }] },
       ...JSON.parse(more),
     }
     require("node:fs").writeFileSync(file, JSON.stringify(settings) + "\n")
@@ -348,8 +412,8 @@ ws_name='web[/\]\.claude[/\]settings\.json'
 # both <directory> <root's keys> <workspace's keys>: an onboarded root and web workspace, with a
 # copy of each settings file as it stood.
 both() {
-  onboarded "$1/.claude/settings.json" "$hook" "$2"
-  onboarded "$1/web/.claude/settings.json" "$(ws_hook ..)" "$3"
+  onboarded "$1/.claude/settings.json" "$(json_hook root "$program")" "$2"
+  onboarded "$1/web/.claude/settings.json" "$(json_hook web "$program")" "$3"
   cp "$1/.claude/settings.json" "$tmp/root.before"
   cp "$1/web/.claude/settings.json" "$tmp/web.before"
 }
