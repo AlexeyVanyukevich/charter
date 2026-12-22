@@ -151,7 +151,27 @@ function readSettings(file) {
   if (settings.hooks?.SessionStart !== undefined && !Array.isArray(settings.hooks.SessionStart)) {
     fail(`hooks.SessionStart in ${file} is not a list.`, 'Fix it, then run this again.')
   }
+  if (settings.attribution !== undefined && !isObject(settings.attribution)) {
+    fail(`attribution in ${file} is not an object.`, 'Fix it, then run this again.')
+  }
   return settings
+}
+
+// Claude Code signs commits and pull request bodies unless attribution says otherwise. Sets only
+// what is unset of the two, and returns those names. A file with includeCoAuthoredBy, the older
+// setting, is left as it is, and `left` says that this leaves one of them unset.
+function addAttribution(settings) {
+  const missing = ['commit', 'pr'].filter((name) => !Object.hasOwn(settings.attribution ?? {}, name))
+  if (Object.hasOwn(settings, 'includeCoAuthoredBy')) return { added: [], left: missing.length > 0 }
+  if (missing.length > 0) {
+    settings.attribution = { ...settings.attribution, ...Object.fromEntries(missing.map((name) => [name, ''])) }
+  }
+  return { added: missing, left: false }
+}
+
+function reportAttribution(file, { added, left }) {
+  if (left) console.log(`  ${file}: left attribution out because includeCoAuthoredBy is set`)
+  if (added.length > 0) console.log(`✓ ${file}: set ${added.map((name) => `attribution.${name}`).join(' and ')} to ""`)
 }
 
 // Puts `command` in the settings' SessionStart hooks, keeping every other hook, and rewrites one
@@ -294,7 +314,8 @@ async function init({ names, workspace, backlog }) {
     settings.enabledPlugins = { ...enabled, ...Object.fromEntries(newPlugins.map((id) => [id, true])) }
   }
   const hook = addHook(settings, hookCommand(), olderHookCommands)
-  if (newPlugins.length > 0 || hook !== 'set') {
+  const attribution = addAttribution(settings)
+  if (newPlugins.length > 0 || hook !== 'set' || attribution.added.length > 0) {
     mkdirSync('.claude', { recursive: true })
     await writeJson(settingsFile, settings)
   }
@@ -302,6 +323,7 @@ async function init({ names, workspace, backlog }) {
   if (hook === 'set') console.log('  the sync hook is already set')
   else if (hook === 'rewritten') console.log(`✓ ${settingsFile}: rewrote the sync hook an older kit wrote`)
   else console.log(`✓ ${settingsFile}: SessionStart runs charter sync`)
+  reportAttribution(settingsFile, attribution)
 
   if (wsSettingsFile) {
     const wsHook = addHook(wsSettings, hookCommand('/..'.repeat(key.split('/').length)))
@@ -312,13 +334,15 @@ async function init({ names, workspace, backlog }) {
     if (wsNewPlugins.length > 0) {
       wsSettings.enabledPlugins = { ...wsEnabled, ...Object.fromEntries(wsNewPlugins.map((id) => [id, true])) }
     }
-    if (wsHook !== 'set' || wsNewPlugins.length > 0) {
+    const wsAttribution = addAttribution(wsSettings)
+    if (wsHook !== 'set' || wsNewPlugins.length > 0 || wsAttribution.added.length > 0) {
       mkdirSync(dirname(wsSettingsFile), { recursive: true })
       await writeJson(wsSettingsFile, wsSettings)
     }
     for (const id of wsNewPlugins) console.log(`✓ ${wsSettingsFile}: enabled ${id}`)
     if (wsHook === 'set') console.log(`  ${wsSettingsFile} already has the sync hook`)
     else console.log(`✓ ${wsSettingsFile}: SessionStart runs charter sync from the workspace`)
+    reportAttribution(wsSettingsFile, wsAttribution)
   }
 
   console.log(appendLine('CLAUDE.md', coreImport) ? `✓ CLAUDE.md: ${coreImport}` : `  CLAUDE.md already has ${coreImport}`)

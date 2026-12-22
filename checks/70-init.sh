@@ -74,6 +74,15 @@ only_hook() {
   ' "$1" "$2" "${3:-undefined}" 2>/dev/null
 }
 
+# attribution_is <settings file> <JSON>: the file's attribution is that value, keys in any order.
+attribution_is() {
+  node -e '
+    const got = require(process.argv[1]).attribution
+    if (!require("node:util").isDeepStrictEqual(got, JSON.parse(process.argv[2]))) process.exit(1)
+  ' "$1" "$2" 2>/dev/null
+}
+unsigned='{"commit":"","pr":""}'
+
 # ── a first run ───────────────────────────────────────────────────────────────
 
 p="$(project fresh)"
@@ -91,6 +100,7 @@ node -e '
   if (s.enabledPlugins !== undefined) throw new Error("plugins for modules that bring none")
 ' "$p/.claude/settings.json" "$hook" 2>/dev/null ||
   { echo "  ✗ settings.json does not hold exactly the sync hook:"; cat "$p/.claude/settings.json"; exit 1; }
+attribution_is "$p/.claude/settings.json" "$unsigned" || fail "a first init did not turn attribution off"
 [ "$(cat "$p/.gitignore")" = '.claude/rules/charter/' ] || fail ".gitignore does not ignore the synced rules"
 grep -qx '  - "src/modules/\*\*"' "$p/.claude/rules/charter/@root/backend/http.md" ||
   fail "init did not sync the backend rules"
@@ -106,8 +116,8 @@ done
 # Nothing to add means a file is not rewritten, so a project's own formatting survives.
 p="$(project formatted)"
 mkdir -p "$p/.claude"
-printf '{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":%s}]}]}}\n' \
-  "$(node -p 'JSON.stringify(process.argv[1])' "$hook")" > "$p/.claude/settings.json"
+printf '{"attribution":%s,"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":%s}]}]}}\n' \
+  "$unsigned" "$(node -p 'JSON.stringify(process.argv[1])' "$hook")" > "$p/.claude/settings.json"
 cp "$p/.claude/settings.json" "$tmp/settings.before"
 init_ok "init with its hook already set failed" "$p" typescript >/dev/null
 cmp -s "$p/.claude/settings.json" "$tmp/settings.before" || fail "init rewrote settings.json with nothing to add"
@@ -231,6 +241,11 @@ grep -qx '  - "server/src/modules/\*\*"' "$p/.claude/rules/charter/server/backen
 grep -q 'playwright@claude-plugins-official' "$p/.claude/settings.json" ||
   fail "a workspace's plugins did not land in the root settings.json"
 
+for dir in . server; do
+  attribution_is "$p/$dir/.claude/settings.json" "$unsigned" ||
+    fail "init --workspace did not turn attribution off in $dir/.claude/settings.json"
+done
+
 # ── a workspace's own hook ────────────────────────────────────────────────────
 
 # A session started in a workspace reads the workspace's settings, never the root's, so each
@@ -310,6 +325,112 @@ for rule in frontend/journeys.md playwright/journeys.md react/widgets.md; do
   [ -f "$ui/$rule" ] || fail "init did not sync $rule into a UI workspace"
 done
 
+# ── attribution ───────────────────────────────────────────────────────────────
+
+# onboarded <settings file> <hook> <more keys as JSON>: the sync hook and the playwright plugin
+# are already set, so only what the case is about can make init write the file.
+onboarded() {
+  mkdir -p "$(dirname "$1")"
+  node -e '
+    const [file, command, more] = process.argv.slice(1)
+    const settings = {
+      enabledPlugins: { "playwright@claude-plugins-official": true },
+      hooks: { SessionStart: [{ hooks: [{ type: "command", command }] }] },
+      ...JSON.parse(more),
+    }
+    require("node:fs").writeFileSync(file, JSON.stringify(settings) + "\n")
+  ' "$1" "$2" "$3"
+}
+# How init's lines name each settings file, matched from the start of the name: the root's name
+# also ends a workspace's. Either separator, as Windows prints backslashes.
+root_name='\.claude[/\]settings\.json'
+ws_name='web[/\]\.claude[/\]settings\.json'
+# both <directory> <root's keys> <workspace's keys>: an onboarded root and web workspace, with a
+# copy of each settings file as it stood.
+both() {
+  onboarded "$1/.claude/settings.json" "$hook" "$2"
+  onboarded "$1/web/.claude/settings.json" "$(ws_hook ..)" "$3"
+  cp "$1/.claude/settings.json" "$tmp/root.before"
+  cp "$1/web/.claude/settings.json" "$tmp/web.before"
+}
+
+# An already onboarded project gets attribution by running init again, and only once.
+p="$(project onboarded)"
+both "$p" '{}' '{}'
+out="$(init_ok "init over an onboarded project failed" "$p" playwright --workspace web)" || exit 1
+for file in .claude/settings.json web/.claude/settings.json; do
+  attribution_is "$p/$file" "$unsigned" || fail "init did not add attribution to an onboarded $file"
+  cp "$p/$file" "$tmp/${file//\//_}"
+done
+for name in "$root_name" "$ws_name"; do
+  grep -q "^✓ $name: .*attribution" <<< "$out" || fail "init did not say it added attribution to $name: $out"
+done
+init_ok "a further init over an onboarded project failed" "$p" playwright --workspace web >/dev/null
+for file in .claude/settings.json web/.claude/settings.json; do
+  cmp -s "$p/$file" "$tmp/${file//\//_}" || fail "a further run changed $file"
+done
+
+# One row per attribution already set, at the root and in a workspace: what it holds afterwards,
+# and whether init had anything to add.
+n=0
+while IFS='|' read -r given want adds; do
+  n=$((n + 1))
+  p="$(project "set-$n")"
+  both "$p" "{\"attribution\":$given}" "{\"attribution\":$given}"
+  out="$(init_ok "init over attribution $given failed" "$p" playwright --workspace web)" || exit 1
+  for file in .claude/settings.json web/.claude/settings.json; do
+    attribution_is "$p/$file" "$want" || fail "init over attribution $given did not leave $want in $file"
+  done
+  if [ "$adds" = adds ]; then
+    for name in "$root_name" "$ws_name"; do
+      grep -q "^✓ $name: .*attribution" <<< "$out" || fail "init over attribution $given did not name $name: $out"
+    done
+  else
+    cmp -s "$p/.claude/settings.json" "$tmp/root.before" && cmp -s "$p/web/.claude/settings.json" "$tmp/web.before" ||
+      fail "init rewrote a file with attribution $given"
+    grep -q '^✓ .*attribution' <<< "$out" && fail "init said it added to attribution $given: $out"
+  fi
+done <<'ROWS'
+{"commit":"by hand"}|{"commit":"by hand","pr":""}|adds
+{"pr":"by hand"}|{"commit":"","pr":"by hand"}|adds
+{"commit":null}|{"commit":null,"pr":""}|adds
+{"commit":"c","pr":"p","other":false}|{"commit":"c","pr":"p","other":false}|nothing
+ROWS
+
+# A file with includeCoAuthoredBy is left as it is, and init says so in one line when that leaves
+# commit or pr unset. One row per case: the file that has the key, its value, its attribution
+# (- for none) and the number of lines.
+n=0
+while IFS='|' read -r keyed value given lines; do
+  n=$((n + 1))
+  p="$(project "co-authored-$n")"
+  more="{\"includeCoAuthoredBy\":$value}"
+  [ "$given" = - ] || more="{\"includeCoAuthoredBy\":$value,\"attribution\":$given}"
+  case "$keyed" in
+    root) both "$p" "$more" '{}'; name="$root_name"; other=web/.claude/settings.json ;;
+    web) both "$p" '{}' "$more"; name="$ws_name"; other=.claude/settings.json ;;
+  esac
+  row="includeCoAuthoredBy $value at $keyed beside attribution $given"
+  out="$(init_ok "init with $row failed" "$p" playwright --workspace web)" || exit 1
+  kept="$p/.claude/settings.json"
+  [ "$keyed" = root ] || kept="$p/web/.claude/settings.json"
+  cmp -s "$kept" "$tmp/$keyed.before" || fail "init with $row changed that file"
+  attribution_is "$p/$other" "$unsigned" || fail "init with $row did not add attribution to $other"
+  [ "$(grep -c includeCoAuthoredBy <<< "$out" || true)" = "$lines" ] ||
+    fail "init with $row did not print $lines line(s) about it: $out"
+  [ "$lines" = 0 ] || grep -q "^ *$name: .*attribution.*includeCoAuthoredBy" <<< "$out" ||
+    fail "init with $row did not name the file: $out"
+done <<'ROWS'
+root|true|-|1
+web|true|-|1
+root|false|-|1
+web|false|-|1
+root|true|{"commit":"by hand"}|1
+web|false|{"pr":"by hand"}|1
+root|true|{"commit":"","pr":""}|0
+web|false|{"commit":"c","pr":"p"}|0
+ROWS
+
 # ── the commit-msg hook ───────────────────────────────────────────────────────
 
 # core carries the commit rule and every project loads core, so every init installs the hook.
@@ -367,6 +488,8 @@ done <<< "${rows%$'\n'}"
 
 # ── refusals: non-zero, and nothing written ───────────────────────────────────
 
+# Every path under a directory, and each file's checksum, so that a rewritten file shows too.
+snapshot() { (cd "$1" && find . | sort && find . -type f -exec cksum {} + | sort); }
 refuses() {
   local name="$1" expect="$2"
   shift 2
@@ -374,10 +497,10 @@ refuses() {
   p="$(project "refuse-$name")"
   [ -n "${SETUP:-}" ] && (cd "$p" && eval "$SETUP")
   local before err
-  before="$(cd "$p" && find . | sort)"
+  before="$(snapshot "$p")"
   err="$( (cd "$p" && node "$cli" "$@") 2>&1 >/dev/null )" && fail "init accepted $name"
   grep -q -- "$expect" <<< "$err" || fail "refusing $name, init did not say '$expect': got '$err'"
-  [ "$(cd "$p" && find . | sort)" = "$before" ] || fail "init wrote files while refusing $name"
+  [ "$(snapshot "$p")" = "$before" ] || fail "init wrote files while refusing $name"
 }
 
 refuses 'no command' 'Usage: charter init'
@@ -406,6 +529,10 @@ SETUP='echo "{ \"workspaces\": {}, \"backlog\": \"gitlab\" }" > charter.json' \
 # init names the file with the platform's separator, as server\.claude\settings.json on Windows.
 SETUP='mkdir -p server/.claude && echo "{" > server/.claude/settings.json' \
   refuses "a workspace's broken settings JSON" 'server[/\]\.claude[/\]settings\.json' init typescript --workspace server
+SETUP='mkdir .claude && echo "{ \"attribution\": \"off\" }" > .claude/settings.json' \
+  refuses 'attribution as a string' '^✗ attribution in \.claude[/\]settings\.json is not an object' init typescript
+SETUP='mkdir -p server/.claude && echo "{ \"attribution\": null }" > server/.claude/settings.json' \
+  refuses "a workspace's attribution as null" '^✗ attribution in server[/\]\.claude[/\]settings\.json is not an object' init typescript --workspace server
 # What sync would refuse — another workspace already recorded — init refuses before writing.
 SETUP='echo "{ \"workspaces\": { \"gone\": [\"node\"] } }" > charter.json' \
   refuses 'a recorded workspace that is gone' 'not a directory' init typescript
@@ -481,6 +608,6 @@ prettier_check >/dev/null 2>&1 || { echo "  ✗ an init adding modules wrote JSO
 grep -qF '".": ["frontend", "typescript", "playwright", "html", "react"]' "$p/charter.json" ||
   { echo "  ✗ the modules were not joined on one line:"; cat "$p/charter.json"; exit 1; }
 
-echo "  ✓ init records modules, imports core, wires the sync hook and the ignore line, merges"
-echo "    without overwriting, syncs each workspace, records the backlog and asks for it only on"
+echo "  ✓ init records modules, imports core, wires the sync hook and the ignore line, turns"
+echo "    attribution off, merges without overwriting, syncs each workspace, records the backlog and asks for it only on"
 echo "    GitHub, refuses cleanly, reaches a consumer, and writes JSON the project's Prettier accepts"
