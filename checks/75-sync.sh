@@ -277,7 +277,7 @@ printed="$( cd "$p/server" && env -u CLAUDE_PROJECT_DIR node ../node_modules/cha
 
 # ── refusals: exit 1, the cause on stderr, nothing written ────────────────────
 
-snapshot() { (cd "$p/.claude" && find . | sort && find . -type f -exec cat {} +) | shasum; }
+snapshot() { (cd "$p/.claude" && find . | sort && find . -type f -exec cat {} +) | git hash-object --stdin; }
 refuses() {
   local name="$1" expect="$2" before err
   before="$(snapshot)"
