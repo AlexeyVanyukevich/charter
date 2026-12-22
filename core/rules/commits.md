@@ -13,7 +13,8 @@ Describe the change, not the file you edited.
 **The subject line is the whole message. No body, no footers, no `Co-Authored-By` trailer** —
 including on commits written by an agent. A change that seems to need a paragraph is a change
 that wants splitting, and reasoning that outlives the commit belongs in `docs/architecture.md`
-or a spec, where someone will find it.
+or a spec, where someone will find it. A pull request body carries no attribution footer,
+such as "Generated with …".
 
 Each commit leaves the repository compiling and tells one story. Move bottom-up through the
 dependency graph — schema, then service, then HTTP — so no commit references a module that does
