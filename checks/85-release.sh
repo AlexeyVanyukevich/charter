@@ -229,7 +229,7 @@ commit 'feat(lib): add need_tools'
 remote="$(cd "$r" && git ls-remote origin)"
 out="$(release 1.3.0 2>&1)" || { echo "  ✗ charter release 1.3.0 failed:"; echo "$out"; exit 1; }
 [ "$(cd "$r" && git log -1 --format=%s)" = 'chore: release 1.3.0' ] || fail "the release commit's subject is not 'chore: release 1.3.0'"
-[ "$(cd "$r" && git show --name-only --format= HEAD | sort | tr '\n' ' ')" = 'README.md package-lock.json package.json ' ] ||
+[ "$(cd "$r" && git show --name-only --format= HEAD | LC_ALL=C sort | tr '\n' ' ')" = 'README.md package-lock.json package.json ' ] ||
   fail "the release commit holds $(cd "$r" && git show --name-only --format= HEAD | tr '\n' ' '), not the version's copies alone"
 [ "$(cd "$r" && git show HEAD -- package.json | grep '^[-+] ')" = $'-  "version": "1.2.3"\n+  "version": "1.3.0"' ] ||
   { echo "  ✗ package.json changed beyond its version:"; (cd "$r" && git show HEAD -- package.json); exit 1; }
@@ -302,7 +302,7 @@ for row in "${rows[@]}"; do
     on_own "rows/r$i\.txt" && fail "'${row%|*}' was reported as holding 1.2 on its own: $out"
   fi
 done
-[ "$(cd "$r" && git show --name-only --format= HEAD | sort | tr '\n' ' ')" = 'README.md package-lock.json package.json ' ] ||
+[ "$(cd "$r" && git show --name-only --format= HEAD | LC_ALL=C sort | tr '\n' ' ')" = 'README.md package-lock.json package.json ' ] ||
   fail "the release commit holds $(cd "$r" && git show --name-only --format= HEAD | tr '\n' ' '), not the version's copies alone"
 # A patch cut keeps the major and minor, so it looks for none: a file holding 1.3 on its own is not reported.
 (cd "$r" && printf 'Version 1.3 holds.\n' > current.md && git add -A && git commit -qm 'fix: note the version' && git push -q origin main)
