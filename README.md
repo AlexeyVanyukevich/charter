@@ -171,16 +171,26 @@ and then adds what is missing, changing nothing that is set:
   the hook reaching the root's kit through one `..` per level — `../..` for `apps/web`. A
   session started in the workspace reads that file, never the root's. The plugins installed for
   the root serve it.
+- in `.claude/settings.json`, and for `--workspace <dir>` in `<dir>/.claude/settings.json`,
+  `attribution` with an empty `commit` and `pr`, so that Claude Code adds no attribution to a
+  commit or a pull request body. A value already set is kept, and only the missing one of the two
+  is added. A file with `includeCoAuthoredBy`, the older setting, is left without it, and `init`
+  says so when one of the two is unset.
 - `.claude/rules/charter/` in `.gitignore`.
 
 It then runs `sync`, `need_plugins` and `need_hooks`. Running it again adds only what is
 missing. In a project with Prettier installed, the JSON it writes is formatted by that Prettier
 under the project's config, so the project's own format check passes.
 
+A project onboarded before `init` wrote `attribution` gets it by running
+`init --workspace <dir>` for each recorded workspace, which also writes the root file, or plain
+`init` for a root-only project.
+
 It refuses to run away from the repository root (where `node_modules/charter` is), on an
 unknown module, on a workspace that is missing or outside the repository, on a workspace named
 `@root`, on `node` and `react` in one workspace, on a `backlog` or `--backlog` that is neither
-`file` nor `github`, and on a `--backlog` that contradicts `charter.json`. What `sync` would
+`file` nor `github`, on a `--backlog` that contradicts `charter.json`, and on a settings file
+whose `attribution` is not an object. What `sync` would
 refuse in another workspace already recorded — its directory gone, a module the kit no longer
 has — `init` refuses too. Every refusal comes before anything is written.
 
@@ -263,7 +273,7 @@ session has no skill.
 
 | Module | Rule | `paths:` | Covers |
 | ------ | ---- | -------- | ------ |
-| `core` | `commits.md` | always | Conventional Commits, the subject line as the whole message, rebase-only merges, release commits |
+| `core` | `commits.md` | always | Conventional Commits, the subject line as the whole message, no attribution on a pull request body, rebase-only merges, release commits |
 | `core` | `documentation.md` | always | `architecture.md` is authoritative; specs and plans are dated records |
 | `core` | `writing.md` | always | Refer to projects by role; name something only when the name is load-bearing |
 | `core` | `review.md` | always | A session ends by showing everything it changed, and what it decided alone |
