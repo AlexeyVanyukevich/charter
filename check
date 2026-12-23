@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
-# The whole verification suite. Each checks/*.sh proves one module's contract by running the
-# tool a consumer would run, against tests/fixture.
+# The whole verification suite. Each checks/*.sh runs the real tool: most prove one module's
+# contract as a consumer would, against tests/fixture; some make temporary repositories or
+# projects of their own; and one judges the commits of the branch being checked.
 #
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"

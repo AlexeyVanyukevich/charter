@@ -368,6 +368,14 @@ nothing was checked. `need_hooks` rewrites a wrapper an older kit wrote, `dev-ki
 when its content differs. **A project's own `commit-msg` hook is never replaced:** `need_hooks`
 says so, and the project calls the kit's script from its own.
 
+The kit's own checkout has no installed copy of itself, so it gets a wrapper of its own, which
+calls `core/hooks/commit-msg` of the working tree being committed in. The first Claude Code
+session in a clone installs it, through `scripts/install-commit-hook.mjs`; a clone used with
+plain git alone gets none. It too leaves a hook it did not write alone. With or without the
+hook, `./check` judges the branch's commits: those past `origin/main`, or past the local `main`
+in a clone without it. It does not fetch. Reword a refused commit, with `git rebase -i`, before
+it reaches `main`.
+
 ### Pre-commit hook
 
 In a project whose `charter.json` names `typescript` in any workspace, `need_hooks` installs a
@@ -791,10 +799,12 @@ No step publishes to a package registry.
 ./check 20         # just the one whose name matches
 ```
 
-`./check` is the only verification command. There is no test framework: each `checks/*.sh`
-proves one module's contract by running the tool a consumer would actually run — `tsc` against
-the fixture, `prettier` against a deliberately unformatted file — from `tests/fixture/`, a real
-consumer project that installs this package by relative path.
+`./check` is the only verification command. There is no test framework: each `checks/*.sh` is a
+script that runs the real tool. Most prove one module's contract with the tool a consumer would
+actually run — `tsc` against the fixture, `prettier` against a deliberately unformatted file —
+from `tests/fixture/`, a real consumer project that installs this package by relative path. Some
+make temporary repositories or projects of their own, and one judges the commits of the branch
+being checked.
 
 The fixture's tools are pinned to exact versions, so the result of `./check` changes only with
 a commit, and `./check 10` refuses a range. `npm outdated`, run in `tests/fixture`, shows how
