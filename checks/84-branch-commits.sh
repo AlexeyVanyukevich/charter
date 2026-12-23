@@ -103,7 +103,7 @@ judge() (
   says "$too_long" 'two bad commits'
   says "$with_body" 'two bad commits'
   says '73 characters' 'two bad commits'
-  says 'one line' 'two bad commits'
+  says 'the subject is the whole message' 'two bad commits'
   grep -qF "$good" <<< "$out" && fail "two bad commits: the good one was named: $out"
 
   repo="$tmp/behind"
