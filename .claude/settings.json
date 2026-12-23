@@ -6,7 +6,10 @@
   "hooks": {
     "SessionStart": [
       {
-        "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/bin/charter.mjs\" sync" }]
+        "hooks": [
+          { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/bin/charter.mjs\" sync" },
+          { "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/scripts/install-commit-hook.mjs\"" }
+        ]
       }
     ]
   }
