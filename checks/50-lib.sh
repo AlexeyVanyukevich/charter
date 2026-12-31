@@ -3,6 +3,8 @@
 # sources, and core/lib.mjs, which a Node ./run imports. Each case below runs against both,
 # through `call`, and the two must give the same result.
 set -euo pipefail
+# A caller's switch must not turn off the installs the cases below expect.
+unset CHARTER_SKIP_PLUGINS
 
 [ -f core/lib.sh ] || { echo "  ✗ core/lib.sh does not exist"; exit 1; }
 [ -f core/lib.mjs ] || { echo "  ✗ core/lib.mjs does not exist"; exit 1; }
@@ -467,8 +469,69 @@ if [ -n "$windows" ]; then
   done
 fi
 
+# CHARTER_SKIP_PLUGINS=1 skips the installs, once the settings are read and a plugin is found
+# turned on. One table, one runner: each row is its name, directory, PATH, status, exact stdout and
+# what stderr names (empty: stderr is empty). No row may start claude.
+mkdir -p "$tmp/alloff/.claude"
+echo '{ "enabledPlugins": { "a@claude-plugins-official": false } }' > "$tmp/alloff/.claude/settings.json"
+skipped="  CHARTER_SKIP_PLUGINS=1; skipping Claude Code's plugins"
+skip_rows=(
+  "claude on PATH|$project|$bin:$real_path|0|$skipped|"
+  "no claude on PATH|$project|$tmp/nodeonly|0|$skipped|"
+  "no settings file|$tmp/public|$bin:$real_path|0||"
+  "every plugin false|$tmp/alloff|$bin:$real_path|0||"
+  "a settings file that is not JSON|$tmp/broken|$bin:$real_path|1||settings.json"
+)
+for row in "${skip_rows[@]}"; do
+  IFS='|' read -r name dir path code says needle <<< "$row"
+  cd "$dir"
+  for form in $FORMS; do
+    : > "$CLAUDE_LOG"
+    PATH="$path" CHARTER_SKIP_PLUGINS=1 runs "$form" need_plugins
+    [ "$status" = "$code" ] || fail "[$form] need_plugins skipping, $name: exited $status, not $code: $(cat "$tmp/err.$form")"
+    [ "$(cat "$tmp/out.$form")" = "$says" ] ||
+      fail "[$form] need_plugins skipping, $name: printed '$(cat "$tmp/out.$form")', wanted '$says'"
+    if [ -n "$needle" ]; then
+      grep -qF "$needle" "$tmp/err.$form" || fail "[$form] need_plugins skipping, $name: stderr does not name $needle"
+    else
+      [ ! -s "$tmp/err.$form" ] || fail "[$form] need_plugins skipping, $name: wrote to stderr: $(cat "$tmp/err.$form")"
+    fi
+    [ ! -s "$CLAUDE_LOG" ] || fail "[$form] need_plugins skipping, $name: started claude"
+  done
+  cd "$kit"
+  same "need_plugins skipping, $name"
+done
+
+# Only 1 skips. Each row is a name and the variable's value; `unset` leaves it out.
+for row in 'unset|' 'empty|' 'zero|0' 'true|true'; do
+  IFS='|' read -r name value <<< "$row"
+  for form in $FORMS; do
+    : > "$CLAUDE_LOG"
+    result="$(cd "$project" && { [ "$name" = unset ] || export CHARTER_SKIP_PLUGINS="$value"; } &&
+      PATH="$bin:$real_path" FAKE_MARKETPLACES='[{"name":"claude-plugins-official"}]' call "$form" need_plugins)" ||
+      fail "[$form] need_plugins failed with CHARTER_SKIP_PLUGINS $name"
+    for id in a b; do
+      grep -qx "plugin install $id@claude-plugins-official --scope project" "$CLAUDE_LOG" ||
+        fail "[$form] need_plugins did not install $id with CHARTER_SKIP_PLUGINS $name"
+    done
+    grep -q CHARTER_SKIP_PLUGINS <<< "$result" &&
+      fail "[$form] need_plugins named the switch with CHARTER_SKIP_PLUGINS $name: got '$result'"
+  done
+done
+
+# `call` runs lib.sh under set -e only; a ./run under -u must not stop on the unset variable.
+: > "$CLAUDE_LOG"
+( cd "$project" && PATH="$bin:$real_path" FAKE_MARKETPLACES='[{"name":"claude-plugins-official"}]' \
+  "$BASH" -c 'set -euo pipefail; source "$0"; need_plugins' "$lib" ) >/dev/null ||
+  fail "[bash] need_plugins failed under set -euo pipefail with CHARTER_SKIP_PLUGINS unset"
+for id in a b; do
+  grep -qx "plugin install $id@claude-plugins-official --scope project" "$CLAUDE_LOG" ||
+    fail "[bash] need_plugins did not install $id under set -euo pipefail"
+done
+
 echo "  ✓ both forms load inertly, print the same lines, keep env precedence on LF and CRLF files,"
 echo "    report a new .env, hand a token only where one is asked for, stop on a failed install,"
 echo "    install when node_modules does not match package-lock.json, saying why, in one text,"
-echo "    check node and docker, and install only missing plugins, showing Claude Code's errors;"
+echo "    check node and docker, install only missing plugins, showing Claude Code's errors,"
+echo "    and none under CHARTER_SKIP_PLUGINS=1;"
 echo "    the Node form refuses an odd plugin id before cmd.exe sees it"

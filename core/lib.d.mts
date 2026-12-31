@@ -166,7 +166,8 @@ export declare const isPlainPluginId: (id: string) => boolean;
 /**
  * Installs, at project scope, each plugin `.claude/settings.json` turns on and this machine lacks
  * for this repository, registering the official marketplace first where Claude Code never ran.
- * Without Claude Code (CI) it notes the skip.
+ * Without Claude Code (CI) it notes the skip. With `CHARTER_SKIP_PLUGINS=1` it installs nothing
+ * and starts no `claude`: where a plugin is turned on, it notes that.
  */
 export declare function needPlugins(): void;
 /**
