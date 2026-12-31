@@ -4,6 +4,8 @@
 # merging into what is there, refusing what it cannot do cleanly, and reaching a consumer as
 # `charter`.
 set -euo pipefail
+# A caller's switch must not turn off the installs the cases below expect.
+unset CHARTER_SKIP_PLUGINS
 
 cli="$PWD/bin/charter.mjs"
 [ -f "$cli" ] || { echo "  ✗ bin/charter.mjs does not exist"; exit 1; }
@@ -235,6 +237,15 @@ node -e '
 ' "$p/charter.json" 2>/dev/null || fail "init did not append to the workspace's modules, keeping the rest"
 grep -qx 'plugin install frontend-design@claude-plugins-official --scope project' "$CLAUDE_LOG" ||
   fail "init did not run need_plugins"
+
+# With CHARTER_SKIP_PLUGINS=1 init still turns its modules' plugins on, and installs none.
+p="$(project skipped)"
+out="$(CHARTER_SKIP_PLUGINS=1 init_ok "init frontend with CHARTER_SKIP_PLUGINS=1 failed" "$p" frontend)" || exit 1
+[ "$(node -p 'require(process.argv[1]).enabledPlugins["frontend-design@claude-plugins-official"]' "$p/.claude/settings.json")" = true ] ||
+  fail "init with CHARTER_SKIP_PLUGINS=1 did not turn its plugin on"
+grep -qxF "  CHARTER_SKIP_PLUGINS=1; skipping Claude Code's plugins" <<< "$out" ||
+  fail "init with CHARTER_SKIP_PLUGINS=1 did not say it skipped the plugins: got '$out'"
+[ ! -s "$CLAUDE_LOG" ] || fail "init with CHARTER_SKIP_PLUGINS=1 started claude: $(cat "$CLAUDE_LOG")"
 
 # A .gitignore already ignoring the directory, without the slash, is left alone.
 p="$(project ignored)"

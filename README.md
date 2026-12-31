@@ -222,7 +222,7 @@ workspace, as `server/src`, has no settings of its own: a session started there 
 `core`, nor a fresh mirror, nor the plugins.
 
 **A committed plugin is turned on, not downloaded.** Each clone installs it once:
-`need_plugins`, in the `./run` frame below, does that.
+`need_plugins`, in the `./run` frame below, does that; `CHARTER_SKIP_PLUGINS=1` skips it.
 
 **Figma's plugin also needs a login, once per machine,** which nothing can do for the person: in
 a session, `/mcp`, select `figma`, Authenticate, and allow access in the browser. Drawing outside
@@ -584,6 +584,11 @@ lacks for the repository, registering the official marketplace first on a machin
 Code has never run. With nothing missing it prints nothing. Without Claude Code — CI — it notes
 the skip and returns zero. A listing that fails stops it, naming the `claude` it ran and the cause:
 its exit status, no output, or output that is not a JSON list.
+
+With `CHARTER_SKIP_PLUGINS=1` in the environment, both `need_plugins` and `needPlugins`, and so
+`charter init`, install nothing and start no `claude`. The note
+`CHARTER_SKIP_PLUGINS=1; skipping Claude Code's plugins` is printed only when a plugin is turned
+on, and a settings file that is not valid JSON still stops them. Any other value changes nothing.
 
 `need_hooks` installs the commit-msg hook, above, when it is missing, an older kit's, or no
 longer executable. It installs the pre-commit hook the same way when `charter.json` names

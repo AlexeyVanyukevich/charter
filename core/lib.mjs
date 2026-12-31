@@ -535,7 +535,8 @@ function listPlugins(answer) {
 /**
  * Installs, at project scope, each plugin `.claude/settings.json` turns on and this machine lacks
  * for this repository, registering the official marketplace first where Claude Code never ran.
- * Without Claude Code (CI) it notes the skip.
+ * Without Claude Code (CI) it notes the skip. With `CHARTER_SKIP_PLUGINS=1` it installs nothing
+ * and starts no `claude`: where a plugin is turned on, it notes that.
  */
 export function needPlugins() {
   if (!existsSync('.claude/settings.json')) return
@@ -550,6 +551,11 @@ export function needPlugins() {
     die('.claude/settings.json is not valid JSON.', 'Fix it, then run this again.')
   }
   if (wanted.length === 0) return
+
+  if (process.env.CHARTER_SKIP_PLUGINS === '1') {
+    note("CHARTER_SKIP_PLUGINS=1; skipping Claude Code's plugins")
+    return
+  }
 
   const claude = startOf('claude', [])
   if (claude === null) {

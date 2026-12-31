@@ -124,7 +124,8 @@ need_deps() {
 # Plugins are turned on in the repository's .claude/settings.json and downloaded per machine, so
 # a fresh clone has the first and not the second. This installs, at project scope, each enabled
 # plugin this machine lacks for this repository. A machine without Claude Code — CI among them —
-# has nothing to install into, and ./run must not fail over that.
+# has nothing to install into, and ./run must not fail over that. CHARTER_SKIP_PLUGINS=1 skips
+# the installs: where a plugin is turned on, it notes that and starts no claude.
 need_plugins() {
   [ -f .claude/settings.json ] || return 0
   local wanted
@@ -133,6 +134,11 @@ need_plugins() {
     for (const [id, on] of Object.entries(settings.enabledPlugins ?? {})) if (on === true) console.log(id)
   ' 2>/dev/null)" || die ".claude/settings.json is not valid JSON." "Fix it, then run this again."
   [ -n "$wanted" ] || return 0
+
+  if [ "${CHARTER_SKIP_PLUGINS:-}" = 1 ]; then
+    note "CHARTER_SKIP_PLUGINS=1; skipping Claude Code's plugins"
+    return 0
+  fi
 
   if ! command -v claude >/dev/null 2>&1; then
     note "Claude Code is not installed; skipping its plugins"
